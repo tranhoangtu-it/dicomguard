@@ -3,11 +3,14 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
   buildSampleDicomBytes,
+  buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   inspectDicom,
   parseDicomPart10,
+  parseSequenceItems,
   scanDicom,
+  serializeSequenceItems,
   verifyUidVault,
 } from "./index.js";
 
@@ -16,11 +19,14 @@ export {
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
   buildSampleDicomBytes,
+  buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   inspectDicom,
   parseDicomPart10,
+  parseSequenceItems,
   scanDicom,
+  serializeSequenceItems,
   verifyUidVault,
 };
 

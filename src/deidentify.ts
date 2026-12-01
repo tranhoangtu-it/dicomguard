@@ -12,24 +12,27 @@ import {
   encodeDicomText,
   formatElementPreview,
   parseDicomPart10,
+  parseSequenceItems,
+  serializeSequenceItems,
   writeDicomPart10,
 } from "./dicom-binary.js";
 import { DICOM_RULE_BY_TAG, formatTagHex, isPrivateGroup, lookupTagName } from "./dictionary.js";
-import type {
-  DicomDeidentifyOptions,
-  DicomDeidentifyResult,
-  DicomElement,
-  DicomFileScanResult,
-  DicomInspectResult,
-  DicomPhiFinding,
-  DicomProfile,
-  DicomSeriesDeidentifyResult,
-  DicomSeriesSliceInput,
-  DicomSeriesSliceResult,
-  MultiDicomScanReport,
-  ParsedDicom,
-  Severity,
-  UidVaultData,
+import {
+  type DicomDeidentifyOptions,
+  type DicomDeidentifyResult,
+  type DicomElement,
+  type DicomFileScanResult,
+  type DicomInspectResult,
+  type DicomPhiFinding,
+  type DicomProfile,
+  type DicomSeriesDeidentifyResult,
+  type DicomSeriesSliceInput,
+  type DicomSeriesSliceResult,
+  type MultiDicomScanReport,
+  type ParsedDicom,
+  type Severity,
+  TRANSFER_SYNTAX,
+  type UidVaultData,
 } from "./types.js";
 
 const DEVICE_RETAIN_TAGS = new Set(["0008,1010", "0018,1000", "0018,1030"]);
@@ -136,6 +139,94 @@ export function inspectDicom(input: Uint8Array): DicomInspectResult {
   };
 }
 
+function scanElementsRecursive(
+  elements: DicomElement[],
+  profile: DicomProfile,
+  keepPrivate: boolean,
+  patientIdentityRemoved: boolean,
+  implicitVr: boolean,
+  littleEndian: boolean,
+  findings: DicomPhiFinding[],
+  seqPrefix?: string,
+): void {
+  for (const el of elements) {
+    if (isPrivateGroup(el.group)) {
+      if (keepPrivate) continue;
+      const preview = formatElementPreview(el);
+      findings.push({
+        tag: el.tag,
+        tagName: lookupTagName(el.tag, el.group),
+        vr: el.vr,
+        severity: "high",
+        action: "X",
+        maskedValue: maskDicomValue(preview),
+        proposedReplacement: "<removed>",
+        regulationRef: "DICOM PS3.15 Odd-Group Private Tag Stripping",
+        isPrivate: true,
+        ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+      });
+      continue;
+    }
+
+    const rule = DICOM_RULE_BY_TAG.get(el.tag);
+    if (rule && (profile !== "retain-device" || !DEVICE_RETAIN_TAGS.has(el.tag))) {
+      const preview = formatElementPreview(el);
+      if (
+        !isAlreadyAnonymizedValue(el, preview, patientIdentityRemoved) &&
+        !(
+          profile === "retain-dates-shifted" &&
+          patientIdentityRemoved &&
+          SHIFT_DATE_TAGS.has(el.tag)
+        )
+      ) {
+        const replacement =
+          rule.action === "U"
+            ? "2.25.<hmac-uid>"
+            : rule.action === "D"
+              ? "ANONYMOUS"
+              : rule.action === "Z"
+                ? "<zero-length>"
+                : "<removed>";
+
+        findings.push({
+          tag: el.tag,
+          tagName: rule.name,
+          vr: el.vr,
+          severity: rule.severity,
+          action: rule.action,
+          maskedValue: maskDicomValue(preview),
+          proposedReplacement: replacement,
+          regulationRef: rule.regulationRef,
+          isPrivate: false,
+          ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+        });
+      }
+      if (el.vr !== "SQ") {
+        continue;
+      }
+    }
+
+    if (el.vr === "SQ") {
+      const items = parseSequenceItems(el.rawValue, implicitVr, littleEndian);
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const nestedPath = seqPrefix ? `${seqPrefix}.${el.tag}[${i}]` : `${el.tag}[${i}]`;
+          scanElementsRecursive(
+            items[i] ?? [],
+            profile,
+            keepPrivate,
+            patientIdentityRemoved,
+            implicitVr,
+            littleEndian,
+            findings,
+            nestedPath,
+          );
+        }
+      }
+    }
+  }
+}
+
 /**
  * Audits a binary DICOM file against NEMA PS3.15 confidentiality rules without mutating bytes.
  */
@@ -150,62 +241,18 @@ export function scanDicom(
   const burnedInRisk = assessBurnedInRisk(parsed);
   const pix = getPixelStats(parsed);
   const findings: DicomPhiFinding[] = [];
+  const implicitVr = parsed.transferSyntaxUid === TRANSFER_SYNTAX.IMPLICIT_VR_LE;
+  const littleEndian = parsed.transferSyntaxUid !== TRANSFER_SYNTAX.EXPLICIT_VR_BE;
 
-  for (const el of parsed.elements) {
-    if (isPrivateGroup(el.group)) {
-      if (keepPrivate) continue;
-      const preview = formatElementPreview(el);
-      findings.push({
-        tag: el.tag,
-        tagName: lookupTagName(el.tag, el.group),
-        vr: el.vr,
-        severity: "high",
-        action: "X",
-        maskedValue: maskDicomValue(preview),
-        proposedReplacement: "<removed>",
-        regulationRef: "DICOM PS3.15 Odd-Group Private Tag Stripping",
-        isPrivate: true,
-      });
-      continue;
-    }
-
-    const rule = DICOM_RULE_BY_TAG.get(el.tag);
-    if (!rule) continue;
-    if (profile === "retain-device" && DEVICE_RETAIN_TAGS.has(el.tag)) continue;
-
-    const preview = formatElementPreview(el);
-    if (isAlreadyAnonymizedValue(el, preview, patientIdentityRemoved)) {
-      continue;
-    }
-    if (
-      profile === "retain-dates-shifted" &&
-      patientIdentityRemoved &&
-      SHIFT_DATE_TAGS.has(el.tag)
-    ) {
-      continue;
-    }
-
-    const replacement =
-      rule.action === "U"
-        ? "2.25.<hmac-uid>"
-        : rule.action === "D"
-          ? "ANONYMOUS"
-          : rule.action === "Z"
-            ? "<zero-length>"
-            : "<removed>";
-
-    findings.push({
-      tag: el.tag,
-      tagName: rule.name,
-      vr: el.vr,
-      severity: rule.severity,
-      action: rule.action,
-      maskedValue: maskDicomValue(preview),
-      proposedReplacement: replacement,
-      regulationRef: rule.regulationRef,
-      isPrivate: false,
-    });
-  }
+  scanElementsRecursive(
+    parsed.elements,
+    profile,
+    keepPrivate,
+    patientIdentityRemoved,
+    implicitVr,
+    littleEndian,
+    findings,
+  );
 
   // Flag explicit burned-in pixel confirmation as a finding
   if (burnedInRisk.burnedInAnnotation === "YES") {
@@ -252,6 +299,194 @@ function makeMarkerElement(
   };
 }
 
+interface DeidentifyPassContext {
+  profile: DicomProfile;
+  secret: string;
+  keepPrivate: boolean;
+  referenceYear: number;
+  capAgeOver89: boolean;
+  shiftDays: number;
+  patientIdentityRemoved: boolean;
+  implicitVr: boolean;
+  littleEndian: boolean;
+  vault: UidVaultData;
+  findings: DicomPhiFinding[];
+  removedTags: number;
+  modifiedTags: number;
+  remappedUids: number;
+  sopDerivedUid?: string;
+}
+
+function deidentifyElementsRecursive(
+  elements: DicomElement[],
+  ctx: DeidentifyPassContext,
+  seqPrefix?: string,
+): { nextElements: DicomElement[]; changedHere: boolean } {
+  const nextElements: DicomElement[] = [];
+  let changedHere = false;
+
+  for (const el of elements) {
+    if (isPrivateGroup(el.group) && !ctx.keepPrivate) {
+      ctx.removedTags += 1;
+      changedHere = true;
+      ctx.findings.push({
+        tag: el.tag,
+        tagName: lookupTagName(el.tag, el.group),
+        vr: el.vr,
+        severity: "high",
+        action: "X",
+        maskedValue: maskDicomValue(formatElementPreview(el)),
+        proposedReplacement: "<removed>",
+        regulationRef: "DICOM PS3.15 Private Attribute Removal",
+        isPrivate: true,
+        ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+      });
+      continue;
+    }
+
+    const rule = DICOM_RULE_BY_TAG.get(el.tag);
+    if (
+      rule?.action === "X" &&
+      (ctx.profile !== "retain-device" || !DEVICE_RETAIN_TAGS.has(el.tag))
+    ) {
+      ctx.removedTags += 1;
+      changedHere = true;
+      ctx.findings.push({
+        tag: el.tag,
+        tagName: rule.name,
+        vr: el.vr,
+        severity: rule.severity,
+        action: "X",
+        maskedValue: maskDicomValue(formatElementPreview(el)),
+        proposedReplacement: "<removed>",
+        regulationRef: rule.regulationRef,
+        isPrivate: false,
+        ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+      });
+      continue;
+    }
+
+    if (el.vr === "SQ") {
+      const items = parseSequenceItems(el.rawValue, ctx.implicitVr, ctx.littleEndian);
+      if (items) {
+        const nextItems: DicomElement[][] = [];
+        let sqChanged = false;
+        for (let i = 0; i < items.length; i++) {
+          const nestedPath = seqPrefix ? `${seqPrefix}.${el.tag}[${i}]` : `${el.tag}[${i}]`;
+          const nestedRes = deidentifyElementsRecursive(items[i] ?? [], ctx, nestedPath);
+          if (nestedRes.changedHere) sqChanged = true;
+          nextItems.push(nestedRes.nextElements);
+        }
+        if (sqChanged) {
+          changedHere = true;
+          nextElements.push({
+            ...el,
+            rawValue: serializeSequenceItems(nextItems, ctx.implicitVr, ctx.littleEndian),
+            undefinedLength: false,
+          });
+        } else {
+          nextElements.push(el);
+        }
+        continue;
+      }
+    }
+
+    if (!rule || (ctx.profile === "retain-device" && DEVICE_RETAIN_TAGS.has(el.tag))) {
+      nextElements.push(el);
+      continue;
+    }
+
+    const rawText = formatElementPreview(el);
+    if (isAlreadyAnonymizedValue(el, rawText, ctx.patientIdentityRemoved)) {
+      if (!seqPrefix && el.tag === "0008,0018" && el.vr === "UI") {
+        ctx.sopDerivedUid = decodeDicomText(el.rawValue, "UI").trim();
+      }
+      nextElements.push(el);
+      continue;
+    }
+
+    if (ctx.profile === "retain-dates-shifted" && SHIFT_DATE_TAGS.has(el.tag) && el.vr === "DA") {
+      const shifted = shiftDicomDate(
+        decodeDicomText(el.rawValue, "DA"),
+        ctx.shiftDays,
+        el.tag === "0010,0030",
+        ctx.referenceYear,
+        ctx.capAgeOver89,
+      );
+      ctx.findings.push({
+        tag: el.tag,
+        tagName: rule.name,
+        vr: el.vr,
+        severity: rule.severity,
+        action: "Z",
+        maskedValue: maskDicomValue(rawText),
+        proposedReplacement: shifted,
+        regulationRef: rule.regulationRef,
+        isPrivate: false,
+        ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+      });
+      nextElements.push({
+        ...el,
+        rawValue: encodeDicomText(shifted, el.vr),
+      });
+      ctx.modifiedTags += 1;
+      changedHere = true;
+      continue;
+    }
+
+    if (rule.action === "U") {
+      const originalUid = decodeDicomText(el.rawValue, "UI").trim();
+      const mappedUid = ctx.vault.uidMap[originalUid] ?? deriveDicomUid(originalUid, ctx.secret);
+      ctx.vault.uidMap[originalUid] = mappedUid;
+      if (!seqPrefix && el.tag === "0008,0018") {
+        ctx.sopDerivedUid = mappedUid;
+      }
+      ctx.remappedUids += 1;
+      ctx.modifiedTags += 1;
+      changedHere = true;
+      ctx.findings.push({
+        tag: el.tag,
+        tagName: rule.name,
+        vr: el.vr,
+        severity: rule.severity,
+        action: "U",
+        maskedValue: maskDicomValue(originalUid),
+        proposedReplacement: mappedUid,
+        regulationRef: rule.regulationRef,
+        isPrivate: false,
+        ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+      });
+      nextElements.push({
+        ...el,
+        rawValue: encodeDicomText(mappedUid, "UI"),
+      });
+      continue;
+    }
+
+    const dummy = rule.action === "D" ? "ANONYMOUS" : "";
+    ctx.modifiedTags += 1;
+    changedHere = true;
+    ctx.findings.push({
+      tag: el.tag,
+      tagName: rule.name,
+      vr: el.vr,
+      severity: rule.severity,
+      action: rule.action,
+      maskedValue: maskDicomValue(rawText),
+      proposedReplacement: dummy || "<zero-length>",
+      regulationRef: rule.regulationRef,
+      isPrivate: false,
+      ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+    });
+    nextElements.push({
+      ...el,
+      rawValue: encodeDicomText(dummy, el.vr),
+    });
+  }
+
+  return { nextElements, changedHere };
+}
+
 /**
  * De-identifies a binary DICOM Part 10 file per NEMA PS3.15 while keeping PixelData byte-for-byte intact.
  */
@@ -276,133 +511,25 @@ export function deidentifyDicom(
     vault.dateShifts[studyUid] = shiftDays;
   }
 
-  const findings: DicomPhiFinding[] = [];
-  const nextElements: DicomElement[] = [];
-  let removedTags = 0;
-  let modifiedTags = 0;
-  let remappedUids = 0;
-  let sopDerivedUid: string | undefined;
+  const ctx: DeidentifyPassContext = {
+    profile,
+    secret,
+    keepPrivate,
+    referenceYear,
+    capAgeOver89,
+    shiftDays,
+    patientIdentityRemoved,
+    implicitVr: parsed.transferSyntaxUid === TRANSFER_SYNTAX.IMPLICIT_VR_LE,
+    littleEndian: parsed.transferSyntaxUid !== TRANSFER_SYNTAX.EXPLICIT_VR_BE,
+    vault,
+    findings: [],
+    removedTags: 0,
+    modifiedTags: 0,
+    remappedUids: 0,
+  };
 
-  for (const el of parsed.elements) {
-    if (isPrivateGroup(el.group) && !keepPrivate) {
-      removedTags += 1;
-      findings.push({
-        tag: el.tag,
-        tagName: lookupTagName(el.tag, el.group),
-        vr: el.vr,
-        severity: "high",
-        action: "X",
-        maskedValue: maskDicomValue(formatElementPreview(el)),
-        proposedReplacement: "<removed>",
-        regulationRef: "DICOM PS3.15 Private Attribute Removal",
-        isPrivate: true,
-      });
-      continue;
-    }
-
-    const rule = DICOM_RULE_BY_TAG.get(el.tag);
-    if (!rule || (profile === "retain-device" && DEVICE_RETAIN_TAGS.has(el.tag))) {
-      nextElements.push(el);
-      continue;
-    }
-
-    const rawText = formatElementPreview(el);
-    if (isAlreadyAnonymizedValue(el, rawText, patientIdentityRemoved)) {
-      if (el.tag === "0008,0018" && el.vr === "UI") {
-        sopDerivedUid = decodeDicomText(el.rawValue, "UI").trim();
-      }
-      nextElements.push(el);
-      continue;
-    }
-
-    if (profile === "retain-dates-shifted" && SHIFT_DATE_TAGS.has(el.tag) && el.vr === "DA") {
-      const shifted = shiftDicomDate(
-        decodeDicomText(el.rawValue, "DA"),
-        shiftDays,
-        el.tag === "0010,0030",
-        referenceYear,
-        capAgeOver89,
-      );
-      findings.push({
-        tag: el.tag,
-        tagName: rule.name,
-        vr: el.vr,
-        severity: rule.severity,
-        action: "Z",
-        maskedValue: maskDicomValue(rawText),
-        proposedReplacement: shifted,
-        regulationRef: rule.regulationRef,
-        isPrivate: false,
-      });
-      nextElements.push({
-        ...el,
-        rawValue: encodeDicomText(shifted, el.vr),
-      });
-      modifiedTags += 1;
-      continue;
-    }
-
-    if (rule.action === "U") {
-      const originalUid = decodeDicomText(el.rawValue, "UI").trim();
-      const mappedUid = vault.uidMap[originalUid] ?? deriveDicomUid(originalUid, secret);
-      vault.uidMap[originalUid] = mappedUid;
-      if (el.tag === "0008,0018") {
-        sopDerivedUid = mappedUid;
-      }
-      remappedUids += 1;
-      modifiedTags += 1;
-      findings.push({
-        tag: el.tag,
-        tagName: rule.name,
-        vr: el.vr,
-        severity: rule.severity,
-        action: "U",
-        maskedValue: maskDicomValue(originalUid),
-        proposedReplacement: mappedUid,
-        regulationRef: rule.regulationRef,
-        isPrivate: false,
-      });
-      nextElements.push({
-        ...el,
-        rawValue: encodeDicomText(mappedUid, "UI"),
-      });
-      continue;
-    }
-
-    if (rule.action === "X") {
-      removedTags += 1;
-      findings.push({
-        tag: el.tag,
-        tagName: rule.name,
-        vr: el.vr,
-        severity: rule.severity,
-        action: "X",
-        maskedValue: maskDicomValue(rawText),
-        proposedReplacement: "<removed>",
-        regulationRef: rule.regulationRef,
-        isPrivate: false,
-      });
-      continue;
-    }
-
-    const dummy = rule.action === "D" ? "ANONYMOUS" : "";
-    modifiedTags += 1;
-    findings.push({
-      tag: el.tag,
-      tagName: rule.name,
-      vr: el.vr,
-      severity: rule.severity,
-      action: rule.action,
-      maskedValue: maskDicomValue(rawText),
-      proposedReplacement: dummy || "<zero-length>",
-      regulationRef: rule.regulationRef,
-      isPrivate: false,
-    });
-    nextElements.push({
-      ...el,
-      rawValue: encodeDicomText(dummy, el.vr),
-    });
-  }
+  const { nextElements } = deidentifyElementsRecursive(parsed.elements, ctx);
+  const { findings, removedTags, modifiedTags, remappedUids, sopDerivedUid } = ctx;
 
   // Synchronize Group 0002 MediaStorageSOPInstanceUID with SOPInstanceUID (0008,0018)
   if (sopDerivedUid) {

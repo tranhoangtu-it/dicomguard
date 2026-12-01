@@ -180,6 +180,208 @@ function isExplicitVrCode(bytes: Uint8Array, offset: number): boolean {
   return b0 >= 65 && b0 <= 90 && b1 >= 65 && b1 <= 90;
 }
 
+function scanItemDelimitationEnd(
+  bytes: Uint8Array,
+  startOffset: number,
+  littleEndian: boolean,
+): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = startOffset;
+  let depth = 0;
+
+  while (offset + 8 <= bytes.length) {
+    const g = view.getUint16(offset, littleEndian);
+    const e = view.getUint16(offset + 2, littleEndian);
+    const len = view.getUint32(offset + 4, littleEndian);
+
+    if (g === 0xfffe) {
+      if (e === 0xe000) {
+        offset += 8;
+        if (len === 0xffffffff) {
+          depth += 1;
+        } else {
+          offset = Math.min(bytes.length, offset + len);
+        }
+        continue;
+      }
+      if (e === 0xe00d) {
+        if (depth === 0) return offset;
+        depth -= 1;
+        offset += 8;
+        continue;
+      }
+      if (e === 0xe0dd) {
+        if (depth === 0) return offset;
+        depth -= 1;
+        offset += 8;
+        continue;
+      }
+    }
+    offset += 2;
+  }
+  return bytes.length;
+}
+
+export function parseDatasetElements(
+  input: Uint8Array,
+  startOffset: number,
+  endOffset: number,
+  implicitVr: boolean,
+  littleEndian: boolean,
+): DicomElement[] {
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  const elements: DicomElement[] = [];
+  let offset = startOffset;
+
+  while (offset + 8 <= endOffset) {
+    const group = view.getUint16(offset, littleEndian);
+    const element = view.getUint16(offset + 2, littleEndian);
+    const tag = formatTagHex(group, element);
+
+    if (group === 0xfffe) {
+      offset += 8;
+      continue;
+    }
+
+    let vr = "UN";
+    let explicitVr = false;
+    let length = 0;
+    let valStart = offset + 8;
+    let undefinedLength = false;
+
+    if (!implicitVr && isExplicitVrCode(input, offset + 4)) {
+      vr = readAscii(input, offset + 4, 2);
+      explicitVr = true;
+      if (LONG_EXPLICIT_VRS.has(vr)) {
+        if (offset + 12 > endOffset) break;
+        length = view.getUint32(offset + 8, littleEndian);
+        valStart = offset + 12;
+      } else {
+        length = view.getUint16(offset + 6, littleEndian);
+        valStart = offset + 8;
+      }
+    } else {
+      vr = inferDefaultVr(group, element);
+      length = view.getUint32(offset + 4, littleEndian);
+      valStart = offset + 8;
+    }
+
+    let valEnd = valStart;
+    if (length === 0xffffffff) {
+      undefinedLength = true;
+      valEnd =
+        tag === "7FE0,0010"
+          ? scanEncapsulatedFragmentsEnd(input, valStart, littleEndian)
+          : scanUndefinedLengthEnd(input, valStart, littleEndian);
+      valEnd = Math.min(endOffset, valEnd);
+    } else {
+      valEnd = Math.min(endOffset, valStart + length);
+    }
+
+    const rawValue = new Uint8Array(input.subarray(valStart, valEnd));
+    elements.push({
+      group,
+      element,
+      tag,
+      vr,
+      explicitVr,
+      rawValue,
+      undefinedLength,
+      isPrivate: isPrivateGroup(group),
+    });
+    offset = valEnd;
+  }
+
+  return elements;
+}
+
+/**
+ * Parses sequence item datasets (`FFFE,E000` ... `FFFE,E00D`/`E0DD`) from a `VR = "SQ"` element buffer.
+ */
+export function parseSequenceItems(
+  rawValue: Uint8Array,
+  implicitVr: boolean,
+  littleEndian: boolean,
+): DicomElement[][] | null {
+  if (rawValue.length === 0) return [];
+  const view = new DataView(rawValue.buffer, rawValue.byteOffset, rawValue.byteLength);
+  const items: DicomElement[][] = [];
+  let offset = 0;
+
+  while (offset + 8 <= rawValue.length) {
+    const g = view.getUint16(offset, littleEndian);
+    const e = view.getUint16(offset + 2, littleEndian);
+    const len = view.getUint32(offset + 4, littleEndian);
+    if (g !== 0xfffe) {
+      return null;
+    }
+    offset += 8;
+    if (e === 0xe0dd) {
+      break;
+    }
+    if (e !== 0xe000) {
+      return null;
+    }
+    let itemEnd: number;
+    let nextOffset: number;
+    if (len === 0xffffffff) {
+      itemEnd = scanItemDelimitationEnd(rawValue, offset, littleEndian);
+      const hasDelim =
+        itemEnd + 8 <= rawValue.length &&
+        view.getUint16(itemEnd, littleEndian) === 0xfffe &&
+        view.getUint16(itemEnd + 2, littleEndian) === 0xe00d;
+      nextOffset = hasDelim ? itemEnd + 8 : itemEnd;
+    } else {
+      itemEnd = Math.min(rawValue.length, offset + len);
+      nextOffset = itemEnd;
+    }
+    items.push(parseDatasetElements(rawValue, offset, itemEnd, implicitVr, littleEndian));
+    offset = nextOffset;
+  }
+
+  return items;
+}
+
+/**
+ * Serializes DICOM sequence items into an explicit-length `VR = "SQ"` payload (`FFFE,E000` item headers).
+ */
+export function serializeSequenceItems(
+  items: DicomElement[][],
+  implicitVr: boolean,
+  littleEndian: boolean,
+): Uint8Array {
+  const itemChunks: Uint8Array[] = [];
+  let total = 0;
+
+  for (const itemEls of items) {
+    const sorted = [...itemEls].sort((a, b) =>
+      a.group !== b.group ? a.group - b.group : a.element - b.element,
+    );
+    const serializedEls = sorted.map((el) => serializeElement(el, littleEndian, !implicitVr));
+    const bodyLen = serializedEls.reduce((sum, c) => sum + c.length, 0);
+    const chunk = new Uint8Array(8 + bodyLen);
+    const view = new DataView(chunk.buffer);
+    view.setUint16(0, 0xfffe, littleEndian);
+    view.setUint16(2, 0xe000, littleEndian);
+    view.setUint32(4, bodyLen, littleEndian);
+    let cursor = 8;
+    for (const s of serializedEls) {
+      chunk.set(s, cursor);
+      cursor += s.length;
+    }
+    itemChunks.push(chunk);
+    total += chunk.length;
+  }
+
+  const out = new Uint8Array(total);
+  let cursor = 0;
+  for (const c of itemChunks) {
+    out.set(c, cursor);
+    cursor += c.length;
+  }
+  return out;
+}
+
 /**
  * Parses a binary DICOM Part 10 buffer (`128`-byte preamble + `"DICM"`).
  */
@@ -235,64 +437,7 @@ export function parseDicomPart10(input: Uint8Array): ParsedDicom {
 
   const implicitVr = transferSyntaxUid === TRANSFER_SYNTAX.IMPLICIT_VR_LE;
   const littleEndian = transferSyntaxUid !== TRANSFER_SYNTAX.EXPLICIT_VR_BE;
-
-  while (offset + 8 <= input.length) {
-    const group = view.getUint16(offset, littleEndian);
-    const element = view.getUint16(offset + 2, littleEndian);
-    const tag = formatTagHex(group, element);
-
-    if (group === 0xfffe) {
-      offset += 8;
-      continue;
-    }
-
-    let vr = "UN";
-    let explicitVr = false;
-    let length = 0;
-    let valStart = offset + 8;
-    let undefinedLength = false;
-
-    if (!implicitVr && isExplicitVrCode(input, offset + 4)) {
-      vr = readAscii(input, offset + 4, 2);
-      explicitVr = true;
-      if (LONG_EXPLICIT_VRS.has(vr)) {
-        if (offset + 12 > input.length) break;
-        length = view.getUint32(offset + 8, littleEndian);
-        valStart = offset + 12;
-      } else {
-        length = view.getUint16(offset + 6, littleEndian);
-        valStart = offset + 8;
-      }
-    } else {
-      vr = inferDefaultVr(group, element);
-      length = view.getUint32(offset + 4, littleEndian);
-      valStart = offset + 8;
-    }
-
-    let valEnd = valStart;
-    if (length === 0xffffffff) {
-      undefinedLength = true;
-      valEnd =
-        tag === "7FE0,0010"
-          ? scanEncapsulatedFragmentsEnd(input, valStart, littleEndian)
-          : scanUndefinedLengthEnd(input, valStart, littleEndian);
-    } else {
-      valEnd = Math.min(input.length, valStart + length);
-    }
-
-    const rawValue = new Uint8Array(input.subarray(valStart, valEnd));
-    elements.push({
-      group,
-      element,
-      tag,
-      vr,
-      explicitVr,
-      rawValue,
-      undefinedLength,
-      isPrivate: isPrivateGroup(group),
-    });
-    offset = valEnd;
-  }
+  elements.push(...parseDatasetElements(input, offset, input.length, implicitVr, littleEndian));
 
   return {
     preamble,
@@ -581,6 +726,75 @@ export function buildSampleEncapsulatedDicomBytes(): Uint8Array {
   return writeDicomPart10({
     preamble: new Uint8Array(128),
     transferSyntaxUid: "1.2.840.10008.1.2.4.70",
+    elements,
+    byteLength: 0,
+  });
+}
+
+/**
+ * Builds an Explicit VR Little Endian DICOM Part 10 sample containing nested PHI, UIDs, and
+ * odd-group private tags inside `0008,1115` ReferencedSeriesSequence (`VR = "SQ"`).
+ */
+export function buildSampleSequenceDicomBytes(): Uint8Array {
+  const itemElements: DicomElement[] = [
+    makeEl(0x0008, 0x0050, "SH", "ACC-SEQ-8812"),
+    makeEl(0x0008, 0x0090, "PN", "Lin^Rachel^MD"),
+    makeEl(0x0009, 0x1001, "LT", "NestedVendorNote: secret"),
+    makeEl(0x0020, 0x000e, "UI", "1.2.826.0.1.3680043.8.498.7502"),
+  ];
+  const sqPayload = serializeSequenceItems([itemElements], false, true);
+
+  const pixelBytes = new Uint8Array(16 * 16 * 2);
+  const pixView = new DataView(pixelBytes.buffer);
+  for (let i = 0; i < 256; i++) {
+    pixView.setUint16(i * 2, (i * 23) & 0x0fff, true);
+  }
+
+  const elements: DicomElement[] = [
+    {
+      group: 0x0002,
+      element: 0x0001,
+      tag: "0002,0001",
+      vr: "OB",
+      explicitVr: true,
+      rawValue: new Uint8Array([0x00, 0x01]),
+    },
+    makeEl(0x0002, 0x0002, "UI", "1.2.840.10008.5.1.4.1.1.2"),
+    makeEl(0x0002, 0x0003, "UI", "1.2.826.0.1.3680043.8.498.7501"),
+    makeEl(0x0002, 0x0010, "UI", TRANSFER_SYNTAX.EXPLICIT_VR_LE),
+    makeEl(0x0008, 0x0016, "UI", "1.2.840.10008.5.1.4.1.1.2"),
+    makeEl(0x0008, 0x0018, "UI", "1.2.826.0.1.3680043.8.498.7501"),
+    makeEl(0x0008, 0x0060, "CS", "CT"),
+    {
+      group: 0x0008,
+      element: 0x1115,
+      tag: "0008,1115",
+      vr: "SQ",
+      explicitVr: true,
+      rawValue: sqPayload,
+    },
+    makeEl(0x0010, 0x0010, "PN", "Miller^Owen^T"),
+    makeEl(0x0010, 0x0020, "LO", "MRN-SEQ-4021"),
+    makeEl(0x0020, 0x000d, "UI", "1.2.826.0.1.3680043.8.498.7500"),
+    makeEl(0x0020, 0x000e, "UI", "1.2.826.0.1.3680043.8.498.7502"),
+    makeUint16El(0x0028, 0x0002, 1),
+    makeEl(0x0028, 0x0004, "CS", "MONOCHROME2"),
+    makeUint16El(0x0028, 0x0010, 16),
+    makeUint16El(0x0028, 0x0011, 16),
+    makeUint16El(0x0028, 0x0100, 16),
+    {
+      group: 0x7fe0,
+      element: 0x0010,
+      tag: "7FE0,0010",
+      vr: "OW",
+      explicitVr: true,
+      rawValue: pixelBytes,
+    },
+  ];
+
+  return writeDicomPart10({
+    preamble: new Uint8Array(128),
+    transferSyntaxUid: TRANSFER_SYNTAX.EXPLICIT_VR_LE,
     elements,
     byteLength: 0,
   });

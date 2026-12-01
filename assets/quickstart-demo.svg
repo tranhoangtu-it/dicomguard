@@ -3,11 +3,11 @@
   <circle cx="24" cy="22" r="6" fill="#ef4444" />
   <circle cx="44" cy="22" r="6" fill="#f59e0b" />
   <circle cx="64" cy="22" r="6" fill="#10b981" />
-  <text x="92" y="27" fill="#8b9bb0" font-family="ui-monospace,Consolas,monospace" font-size="13">dicomguard v0.3.0 — 0 deps · Binary DICOM Part 10 · NEMA PS3.15 + Burned-In Risk</text>
+  <text x="92" y="27" fill="#8b9bb0" font-family="ui-monospace,Consolas,monospace" font-size="13">dicomguard v0.4.0 — 0 deps · Binary DICOM Part 10 · NEMA PS3.15 + Burned-In Risk</text>
   <line x1="0" y1="42" x2="840" y2="42" stroke="#1e2d3f" stroke-width="1" />
 
   <text x="24" y="74" fill="#38bdf8" font-family="ui-monospace,Consolas,monospace" font-size="14">$ npx dicomguard scan ./ct-study.dcm --fail-on high</text>
-  <text x="24" y="102" fill="#e6edf3" font-family="ui-monospace,Consolas,monospace" font-size="13">dicomguard v0.3.0 | Profile: basic | Files: 1 | Score: 0/100 (F) | Findings: 14</text>
+  <text x="24" y="102" fill="#e6edf3" font-family="ui-monospace,Consolas,monospace" font-size="13">dicomguard v0.4.0 | Profile: basic | Files: 1 | Score: 0/100 (F) | Findings: 14</text>
   <text x="24" y="128" fill="#ef4444" font-family="ui-monospace,Consolas,monospace" font-size="13">  [CRITICAL] ct-study.dcm (0010,0010) PatientName       [D] (Car***a^M)  HIPAA §164.514</text>
   <text x="24" y="150" fill="#ef4444" font-family="ui-monospace,Consolas,monospace" font-size="13">  [CRITICAL] ct-study.dcm (0010,0020) PatientID         [Z] (MRN***192)  Medical Record ID</text>
   <text x="24" y="172" fill="#f59e0b" font-family="ui-monospace,Consolas,monospace" font-size="13">  [HIGH]     ct-study.dcm (0009,1010) PrivateAttribute  [X] (Int***-up)  Odd-Group Private</text>

@@ -10,6 +10,7 @@ import {
   buildMultiDicomReport,
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
+  buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomSeries,
@@ -22,6 +23,7 @@ import {
   handleMcpRequest,
   inspectDicom,
   parseDicomPart10,
+  parseSequenceItems,
   scanDicom,
   sha256HexBytes,
   verifyUidVault,
@@ -345,5 +347,44 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(cleanDirRes.allPixelDataIntact).toBe(true);
     expect(fs.existsSync(path.join(seriesOutDir, "series-1", "img-1.dcm"))).toBe(true);
     expect(fs.existsSync(seriesVault)).toBe(true);
+  });
+
+  it("recursively scans and de-identifies nested PHI, private tags, and UIDs inside SQ sequences", () => {
+    const seqDicom = buildSampleSequenceDicomBytes();
+    const initialScan = scanDicom(seqDicom, { file: "nested-sq.dcm" });
+    const nestedFindings = initialScan.findings.filter((f) => f.sequencePath === "0008,1115[0]");
+    expect(nestedFindings.map((f) => f.tag)).toEqual(
+      expect.arrayContaining(["0008,0050", "0008,0090", "0009,1001", "0020,000E"]),
+    );
+
+    const cleaned = deidentifyDicom(seqDicom, { secret: "sq-key" });
+    expect(cleaned.changed).toBe(true);
+    expect(cleaned.pixelDataIntact).toBe(true);
+
+    const reparsed = parseDicomPart10(cleaned.bytes);
+    const sqEl = reparsed.elements.find((el) => el.tag === "0008,1115");
+    expect(sqEl).toBeDefined();
+    const items = parseSequenceItems(sqEl?.rawValue ?? new Uint8Array(), false, true);
+    expect(items).toHaveLength(1);
+    const nestedTags = (items?.[0] ?? []).map((el) => el.tag);
+    expect(nestedTags).not.toContain("0009,1001");
+
+    const topSeriesUid = Buffer.from(
+      reparsed.elements.find((el) => el.tag === "0020,000E")?.rawValue ?? [],
+    )
+      .toString("ascii")
+      .replace(/[\s\0]+$/g, "");
+    const nestedSeriesUid = Buffer.from(
+      items?.[0]?.find((el) => el.tag === "0020,000E")?.rawValue ?? [],
+    )
+      .toString("ascii")
+      .replace(/[\s\0]+$/g, "");
+    expect(nestedSeriesUid).toBe(topSeriesUid);
+    expect(nestedSeriesUid.startsWith("2.25.")).toBe(true);
+
+    const postScan = scanDicom(cleaned.bytes, { file: "nested-sq.safe.dcm" });
+    expect(postScan.findings).toHaveLength(0);
+    expect(postScan.score).toBe(100);
+    expect(postScan.grade).toBe("A+");
   });
 });

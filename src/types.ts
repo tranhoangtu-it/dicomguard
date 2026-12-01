@@ -63,6 +63,7 @@ export interface DicomPhiFinding {
   proposedReplacement: string;
   regulationRef: string;
   isPrivate: boolean;
+  sequencePath?: string;
 }
 
 export interface DicomInspectElement {
