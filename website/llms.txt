@@ -1,0 +1,21 @@
+# dicomguard — Zero-Dependency Binary DICOM Part 10 & NEMA PS3.15 De-identifier
+
+> Inspect binary `.dcm` headers, detect burned-in pixel PHI risks, strip odd-group private vendor tags, deterministically remap UIDs (`2.25.*`), and anonymize DICOM Part 10 files per NEMA PS3.15 with byte-exact PixelData preservation — 0 runtime dependencies, 100% offline.
+
+- Repository: https://github.com/tranhoangtu-it/dicomguard
+- Live Browser Playground (100% client-side, 0 uploads): https://tranhoangtu-it.github.io/dicomguard/
+- Quickstart CLI: `npx dicomguard scan ./studies --fail-on high`
+- Guard Hooks: `npx dicomguard guard install`
+- License: MIT (Tran Hoang Tu <tranhoangtu.it@gmail.com>)
+
+## Core Capabilities
+
+- **Pure Binary DICOM Part 10 Reader & Writer**: Parses `128`-byte preamble + `DICM`, Group `0002` File Meta Elements, Explicit VR Little Endian, Implicit VR Little Endian, Big Endian, sequences (`SQ` `FFFE,E000`), and recomputes `(0002,0000)` `FileMetaInformationGroupLength` while synchronizing `(0002,0003)` `MediaStorageSOPInstanceUID`.
+- **55+ NEMA PS3.15 Table E.1-1 Basic Confidentiality Profile Rules**: Handles `D` (Dummy `"ANONYMOUS"`), `Z` (Zero-length), `X` (Remove), `U` (HMAC-derived `2.25.<uint128>` UIDs preserving Study/Series links), odd-group private tag stripping, and deterministic clinical date shifting (`retain-dates-shifted`).
+- **Burned-In Pixel PHI Risk Engine**: Evaluates `Modality` (`US`, `SC`, `ES`, `XC`), `ImageType` (`SECONDARY`/`SCREEN`), `(0028,0301) BurnedInAnnotation`, `(0018,6011) SequenceOfUltrasoundRegions`, and `(60xx,3000) OverlayData`.
+- **CI, Hooks & MCP Server**: Emits SARIF 2.1.0, Markdown, JUnit XML, Shields.io badges, Git `pre-commit` hooks blocking staged `.dcm` files, and 5 stdio MCP tools.
+
+## Related Open-Source Guardrails by Tran Hoang Tu
+
+- `phiguard` (Clinical text / HL7 FHIR / HL7v2 / VN QD 4750 / JP APPI Guardrail): https://github.com/tranhoangtu-it/phiguard
+- `clawleak` (AI coding agent secret scanner & lossless JSON/JSONL redactor): https://github.com/tranhoangtu-it/clawleak

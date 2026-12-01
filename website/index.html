@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dicomguard — 100% Offline Binary DICOM Part 10 Inspector &amp; NEMA PS3.15 De-identifier</title>
+  <meta name="description" content="Inspect binary .dcm files, detect burned-in PHI risk &amp; odd-group private tags, and anonymize DICOM studies per NEMA PS3.15 100% client-side with PixelData SHA-256 verification." />
+  <meta property="og:title" content="dicomguard — Live Offline Binary DICOM Part 10 Anonymizer" />
+  <meta property="og:description" content="Zero-dependency TypeScript DICOM Part 10 inspector, NEMA PS3.15 Basic Profile anonymizer, burned-in risk scanner &amp; MCP server." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://tranhoangtu-it.github.io/dicomguard/" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="dicomguard — Offline DICOM NEMA PS3.15 Guardrail" />
+  <link rel="canonical" href="https://tranhoangtu-it.github.io/dicomguard/" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "dicomguard",
+    "softwareVersion": "0.1.0",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Windows, macOS, Linux",
+    "url": "https://tranhoangtu-it.github.io/dicomguard/",
+    "codeRepository": "https://github.com/tranhoangtu-it/dicomguard",
+    "license": "https://opensource.org/licenses/MIT",
+    "description": "Zero-dependency binary DICOM Part 10 inspector, NEMA PS3.15 de-identifier, burned-in PHI risk detector, and MCP server."
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #080d14;
+      --panel: #101824;
+      --border: #1e2d3f;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --accent: #38bdf8;
+      --emerald: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 24px 20px 56px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 1.65rem; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 0.78rem; padding: 3px 10px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14); color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 600;
+    }
+    .subtitle { color: var(--muted); margin: 4px 0 0; font-size: 0.94rem; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px;
+      background: var(--panel); border: 1px solid var(--border); padding: 12px 14px; border-radius: 10px;
+    }
+    label { font-size: 0.8rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+    select, input[type="text"] {
+      background: #0b111a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 10px; font-size: 0.86rem;
+    }
+    button, .file-btn {
+      cursor: pointer; border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      border-radius: 7px; padding: 7px 12px; font-size: 0.84rem; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    button:hover, .file-btn:hover { border-color: var(--accent); color: #fff; }
+    button.primary { background: var(--accent); color: #051b2c; border-color: var(--accent); font-weight: 700; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .drop-zone {
+      border: 2px dashed var(--border); border-radius: 10px; padding: 14px;
+      margin-bottom: 16px; background: rgba(16, 24, 36, 0.7);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .drop-zone.dragover { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+    .metrics {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .metric { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .metric-label { font-size: 0.78rem; color: var(--muted); }
+    .metric-val { font-size: 1.2rem; font-weight: 700; margin-top: 2px; font-family: var(--mono); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .card-hd {
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; font-size: 0.86rem; font-weight: 600;
+    }
+    .scroll { max-height: 390px; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.81rem; }
+    th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; background: #0d1520; position: sticky; top: 0; }
+    pre {
+      margin: 0; padding: 12px 14px; background: #090e15; font-family: var(--mono);
+      font-size: 0.79rem; max-height: 250px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    }
+    .sev-critical { color: var(--danger); font-weight: 700; }
+    .sev-high { color: var(--warn); font-weight: 700; }
+    .sev-medium { color: var(--accent); font-weight: 600; }
+    .sev-low { color: var(--muted); }
+    .ok { color: var(--emerald); font-weight: 700; }
+    a { color: var(--accent); text-decoration: none; }
+    footer {
+      margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      color: var(--muted); font-size: 0.84rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>dicomguard <span class="badge">100% Client-Side Binary DICOM Engine</span></h1>
+        <p class="subtitle">Zero-dependency binary DICOM Part 10 inspector, NEMA PS3.15 Basic Profile de-identifier, burned-in pixel risk detector &amp; MCP server — zero bytes leave your browser tab.</p>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <button id="copyBadgeBtn" type="button">Copy NEMA PS3.15 Badge</button>
+        <a href="https://github.com/tranhoangtu-it/dicomguard" target="_blank" rel="noopener">GitHub Repo</a>
+        <span class="badge" id="verBadge">v0.1.0</span>
+      </div>
+    </header>
+
+    <div class="drop-zone" id="dropZone">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button id="presetCtBtn" type="button">Load Sample CT (.dcm)</button>
+        <button id="presetUsBtn" type="button">Load High-Risk Ultrasound (.dcm)</button>
+        <label class="file-btn">
+          Drop / Open Local .dcm File
+          <input id="fileInput" type="file" accept=".dcm,.dicom,application/dicom" hidden />
+        </label>
+        <span id="fileLabel" style="font-size:0.84rem;color:var(--muted);">sample-ct-chest.dcm</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="runBtn" class="primary" type="button">Anonymize In RAM (NEMA PS3.15)</button>
+        <button id="downloadDcmBtn" type="button" disabled>Download .safe.dcm</button>
+        <button id="downloadVaultBtn" type="button" disabled>Download uid-vault.json</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <label>
+        NEMA Confidentiality Profile
+        <select id="profileSelect">
+          <option value="basic">Basic Profile (D / Z / X / U)</option>
+          <option value="retain-dates-shifted">Retain Modified Dates (Deterministic Shift)</option>
+          <option value="retain-device">Retain Safe Device Identifiers</option>
+        </select>
+      </label>
+      <label>
+        HMAC Secret (Deterministic 2.25.* UIDs)
+        <input id="secretInput" type="text" value="pacs-research-key-2026" />
+      </label>
+      <label style="flex-direction:row;align-items:center;gap:6px;padding-bottom:6px;">
+        <input id="keepPrivateChk" type="checkbox" /> Keep Odd-Group Private Tags
+      </label>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="metric-label">Before Score</div><div class="metric-val" id="mBeforeScore">—</div></div>
+      <div class="metric"><div class="metric-label">After Score</div><div class="metric-val ok" id="mAfterScore">—</div></div>
+      <div class="metric"><div class="metric-label">PHI / Private Findings</div><div class="metric-val" id="mFindings">—</div></div>
+      <div class="metric"><div class="metric-label">Burned-In Pixel Risk</div><div class="metric-val" id="mBurned">—</div></div>
+      <div class="metric"><div class="metric-label">PixelData SHA-256 Match</div><div class="metric-val ok" id="mPixel">—</div></div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-hd"><span>Audit Findings (Raw PHI Strictly Masked)</span><span id="auditMeta" style="color:var(--muted)"></span></div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Severity</th><th>Tag</th><th>Name</th><th>Action</th><th>Masked</th></tr></thead>
+            <tbody id="findingsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><span>Anonymized DICOM Header Elements (Binary Part 10)</span><span id="metaOut" style="color:var(--accent)"></span></div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Tag</th><th>VR</th><th>Attribute</th><th>Safe Value</th></tr></thead>
+            <tbody id="elementsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <div class="card-hd"><span>Signed UID Mapping Vault (HMAC-SHA256) &amp; Burned-In Pixel Signals</span></div>
+      <pre id="vaultPre"></pre>
+    </div>
+
+    <footer>
+      <span>MIT License &copy; 2026 <a href="https://github.com/tranhoangtu-it" target="_blank" rel="noopener">Tran Hoang Tu</a></span>
+      <span>Related 0-dep guardrails:
+        <a href="https://tranhoangtu-it.github.io/phiguard/" target="_blank" rel="noopener">phiguard (FHIR / HL7v2 / VN QD 4750 PHI)</a> &middot;
+        <a href="https://tranhoangtu-it.github.io/clawleak/" target="_blank" rel="noopener">clawleak (AI Secret Scanner)</a> &middot;
+        <a href="https://tranhoangtu-it.github.io/mcphub/" target="_blank" rel="noopener">mcphub</a> &middot;
+        <a href="https://tranhoangtu-it.github.io/mcpman/" target="_blank" rel="noopener">mcpman</a>
+      </span>
+    </footer>
+  </div>
+
+  <script type="module">
+    import {
+      APP_VERSION,
+      buildSampleDicomBytes,
+      deidentifyDicom,
+      inspectDicom,
+      scanDicom,
+    } from "./dist/browser.js";
+
+    document.getElementById("verBadge").textContent = `v${APP_VERSION}`;
+    let activeBytes = buildSampleDicomBytes("ct-chest");
+    let activeName = "sample-ct-chest.dcm";
+    let lastDeid = null;
+
+    const fileLabel = document.getElementById("fileLabel");
+    const findingsBody = document.getElementById("findingsBody");
+    const elementsBody = document.getElementById("elementsBody");
+    const vaultPre = document.getElementById("vaultPre");
+    const downloadDcmBtn = document.getElementById("downloadDcmBtn");
+    const downloadVaultBtn = document.getElementById("downloadVaultBtn");
+
+    function runPipeline() {
+      const profile = document.getElementById("profileSelect").value;
+      const secret = document.getElementById("secretInput").value || "dicomguard-local-key";
+      const keepPrivate = document.getElementById("keepPrivateChk").checked;
+
+      try {
+        const beforeScan = scanDicom(activeBytes, { file: activeName, profile, keepPrivate });
+        const deid = deidentifyDicom(activeBytes, { profile, secret, keepPrivate });
+        lastDeid = deid;
+        const afterScan = scanDicom(deid.bytes, { file: `${activeName}.safe.dcm`, profile, keepPrivate });
+        const afterInspect = inspectDicom(deid.bytes);
+
+        document.getElementById("mBeforeScore").textContent = `${beforeScan.score}/100 (${beforeScan.grade})`;
+        document.getElementById("mAfterScore").textContent = `${afterScan.score}/100 (${afterScan.grade})`;
+        document.getElementById("mFindings").textContent = String(beforeScan.findings.length);
+        document.getElementById("mBurned").textContent = `${beforeScan.burnedInRisk.riskLevel.toUpperCase()} (${beforeScan.modality})`;
+        document.getElementById("mPixel").textContent = deid.pixelDataIntact ? `INTACT (${deid.pixelDataBytesAfter} B)` : "CHANGED";
+        document.getElementById("auditMeta").textContent = `${beforeScan.modality} · ${activeBytes.length} bytes`;
+        document.getElementById("metaOut").textContent = `${afterInspect.elementCount} tags · ${deid.bytes.length} bytes`;
+
+        findingsBody.replaceChildren();
+        for (const f of beforeScan.findings) {
+          const tr = document.createElement("tr");
+          const cells = [f.severity.toUpperCase(), `(${f.tag})`, f.tagName, f.action, f.maskedValue];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            td.textContent = txt;
+            if (i === 0) td.className = `sev-${f.severity}`;
+            tr.appendChild(td);
+          });
+          findingsBody.appendChild(tr);
+        }
+
+        elementsBody.replaceChildren();
+        for (const el of afterInspect.elements) {
+          const tr = document.createElement("tr");
+          [ `(${el.tag})`, el.vr, el.name, el.preview ].forEach((txt) => {
+            const td = document.createElement("td");
+            td.textContent = txt;
+            tr.appendChild(td);
+          });
+          elementsBody.appendChild(tr);
+        }
+
+        vaultPre.textContent = JSON.stringify({
+          pixelDataSha256Before: deid.pixelDataSha256Before,
+          pixelDataSha256After: deid.pixelDataSha256After,
+          burnedInSignals: beforeScan.burnedInRisk.signals,
+          vault: deid.vault,
+        }, null, 2);
+
+        downloadDcmBtn.disabled = false;
+        downloadVaultBtn.disabled = false;
+      } catch (err) {
+        vaultPre.textContent = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    function loadSample(preset, name) {
+      activeBytes = buildSampleDicomBytes(preset);
+      activeName = name;
+      fileLabel.textContent = name;
+      runPipeline();
+    }
+
+    function loadBinaryFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        activeBytes = new Uint8Array(reader.result);
+        activeName = file.name;
+        fileLabel.textContent = `${file.name} (local tab only)`;
+        runPipeline();
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    document.getElementById("presetCtBtn").addEventListener("click", () => loadSample("ct-chest", "sample-ct-chest.dcm"));
+    document.getElementById("presetUsBtn").addEventListener("click", () => loadSample("ultrasound-burned", "sample-ultrasound.dcm"));
+    document.getElementById("runBtn").addEventListener("click", runPipeline);
+    document.getElementById("profileSelect").addEventListener("change", runPipeline);
+    document.getElementById("keepPrivateChk").addEventListener("change", runPipeline);
+    document.getElementById("fileInput").addEventListener("change", (e) => loadBinaryFile(e.target.files?.[0]));
+
+    const dropZone = document.getElementById("dropZone");
+    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("dragover"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      loadBinaryFile(e.dataTransfer?.files?.[0]);
+    });
+
+    downloadDcmBtn.addEventListener("click", () => {
+      if (!lastDeid) return;
+      const blob = new Blob([lastDeid.bytes], { type: "application/dicom" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = activeName.replace(/\.dcm$/i, "") + ".safe.dcm";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    downloadVaultBtn.addEventListener("click", () => {
+      if (!lastDeid) return;
+      const blob = new Blob([JSON.stringify(lastDeid.vault, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "uid-vault.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    const BADGE_MD = "[![NEMA PS3.15 Protected](https://img.shields.io/badge/DICOM_PS3.15-100%2F100_basic-10B981)](https://github.com/tranhoangtu-it/dicomguard)";
+    document.getElementById("copyBadgeBtn").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(BADGE_MD);
+      const btn = document.getElementById("copyBadgeBtn");
+      btn.textContent = "Badge Copied!";
+      setTimeout(() => { btn.textContent = "Copy NEMA PS3.15 Badge"; }, 1400);
+    });
+
+    runPipeline();
+  </script>
+</body>
+</html>

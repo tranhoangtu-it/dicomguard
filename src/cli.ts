@@ -1,0 +1,391 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { getDicomGuardStatus, installDicomGuards } from "./guard.js";
+import {
+  APP_VERSION,
+  DICOM_CONFIDENTIALITY_RULES,
+  buildMultiDicomReport,
+  buildSampleDicomBytes,
+  deidentifyDicom,
+  formatDicomBadgeMarkdown,
+  formatDicomScanJson,
+  formatDicomScanJunit,
+  formatDicomScanMarkdown,
+  formatDicomScanSarif,
+  inspectDicom,
+  scanDicom,
+} from "./index.js";
+import { startMcpServer } from "./mcp-server.js";
+import type { DicomFileScanResult, DicomProfile, Severity, UidVaultData } from "./types.js";
+
+const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "coverage", ".venv", "__pycache__"]);
+const SEVERITY_ORDER: Record<Severity, number> = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+function printHelp(): void {
+  console.log(`dicomguard v${APP_VERSION} — Zero-dependency Binary DICOM Part 10 & NEMA PS3.15 De-identifier
+
+Usage:
+  dicomguard inspect <file.dcm>    Dump DICOM Transfer Syntax, tags, private attrs & PixelData SHA-256
+  dicomguard scan [path...]        Audit .dcm files/dirs for unredacted PHI & burned-in risk
+  dicomguard clean <file.dcm>      Anonymize binary DICOM per NEMA PS3.15 (PixelData preserved byte-for-byte)
+  dicomguard sample -o <file.dcm>  Generate a synthetic binary DICOM Part 10 CT/US test file
+  dicomguard tags                  List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
+  dicomguard guard <install|status> Install git pre-commit (.dcm --staged) & .mcp.json configuration
+  dicomguard mcp                   Start stdio JSON-RPC 2.0 MCP server
+
+Options:
+  --profile <basic|retain-dates-shifted|retain-device>  NEMA profile (default: basic)
+  --preset <ct-chest|ultrasound-burned>                 Sample preset for 'sample' command
+  --keep-private                                        Retain odd-group private vendor tags
+  --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
+  --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
+  --vault-out <vault.json>                              Write signed UidVault JSON
+  -o, --output <path>                                   Output path (.dcm or scan report)
+  --write                                               Update .dcm in-place with .dicomguard.bak backup
+  --staged                                              Scan only git staged .dcm/.dicom files
+  --dry-run                                             Preview guard hooks without writing files
+  --json | --sarif | --markdown | --junit | --badge     Output format
+  --summary-only                                        Omit tag finding rows in Markdown
+  --fail-on <critical|high|medium|low>                  Exit 1 if severity threshold reached
+  --min-score <0..100>                                  Exit 1 if confidentiality score drops below limit
+  -v, --version                                         Show version
+  -h, --help                                            Show help
+`);
+}
+
+function isDicomFile(filePath: string): boolean {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".dcm" || ext === ".dicom") return true;
+  if (ext !== "") return false;
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(132);
+    const bytesRead = fs.readSync(fd, buf, 0, 132, 0);
+    fs.closeSync(fd);
+    return bytesRead >= 132 && buf.subarray(128, 132).toString("ascii") === "DICM";
+  } catch {
+    return false;
+  }
+}
+
+function collectDicomFiles(target: string): string[] {
+  const abs = path.resolve(target);
+  if (!fs.existsSync(abs)) {
+    throw new Error(`Path not found: ${target}`);
+  }
+  if (fs.statSync(abs).isFile()) {
+    return [abs];
+  }
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    const full = path.join(abs, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectDicomFiles(full));
+    } else if (entry.isFile() && isDicomFile(full)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function collectStagedDicomFiles(cwd: string): string[] {
+  try {
+    const out = execFileSync("git", ["diff", "--cached", "--name-only", "--diff-filter=ACMR"], {
+      cwd,
+      encoding: "utf-8",
+    });
+    return out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((rel) => path.resolve(cwd, rel))
+      .filter((abs) => fs.existsSync(abs) && fs.statSync(abs).isFile() && isDicomFile(abs));
+  } catch {
+    return [];
+  }
+}
+
+interface ParsedArgs {
+  command: string;
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+}
+
+function parseCliArgs(argv: string[]): ParsedArgs {
+  const flags: Record<string, string | boolean> = {};
+  const positionals: string[] = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      flags.help = true;
+    } else if (arg === "-v" || arg === "--version") {
+      flags.version = true;
+    } else if (arg === "-o" || arg === "--output") {
+      flags.output = argv[i + 1] ?? "";
+      i += 1;
+    } else if (arg.startsWith("--")) {
+      const [rawKey, eqVal] = arg.slice(2).split("=", 2);
+      const key = rawKey ?? "";
+      if (eqVal !== undefined) {
+        flags[key] = eqVal;
+      } else if (
+        [
+          "profile",
+          "preset",
+          "secret",
+          "vault",
+          "vault-out",
+          "output",
+          "fail-on",
+          "min-score",
+        ].includes(key)
+      ) {
+        flags[key] = argv[i + 1] ?? "";
+        i += 1;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const known = new Set(["inspect", "scan", "clean", "sample", "tags", "guard", "mcp"]);
+  const first = positionals[0] ?? "";
+  if (known.has(first)) {
+    return { command: first, positionals: positionals.slice(1), flags };
+  }
+  return { command: "scan", positionals, flags };
+}
+
+function writeTextOut(filePath: string, content: string): void {
+  const abs = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, "utf-8");
+}
+
+function main(): void {
+  const { command, positionals, flags } = parseCliArgs(process.argv.slice(2));
+  if (flags.version) {
+    console.log(APP_VERSION);
+    return;
+  }
+  if (flags.help) {
+    printHelp();
+    return;
+  }
+
+  const profile = ((flags.profile as string) || "basic") as DicomProfile;
+  const secret = typeof flags.secret === "string" ? flags.secret : undefined;
+  const outputPath = typeof flags.output === "string" ? flags.output : undefined;
+  const keepPrivate = Boolean(flags["keep-private"]);
+
+  if (command === "mcp") {
+    startMcpServer();
+    return;
+  }
+
+  if (command === "tags") {
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          { total: DICOM_CONFIDENTIALITY_RULES.length, rules: DICOM_CONFIDENTIALITY_RULES },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    console.log(`\ndicomguard NEMA PS3.15 Rules (${DICOM_CONFIDENTIALITY_RULES.length})\n`);
+    for (const r of DICOM_CONFIDENTIALITY_RULES) {
+      console.log(`  (${r.tag}) [${r.vr}] [${r.action}] ${r.name} (${r.severity.toUpperCase()})`);
+    }
+    console.log();
+    return;
+  }
+
+  if (command === "sample") {
+    const preset =
+      (flags.preset as string) === "ultrasound-burned" ? "ultrasound-burned" : "ct-chest";
+    const bytes = buildSampleDicomBytes(preset);
+    const outFile = outputPath ?? positionals[0] ?? `sample-${preset}.dcm`;
+    const resolved = path.resolve(outFile);
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.writeFileSync(resolved, bytes);
+    console.log(`Generated ${bytes.length} bytes DICOM Part 10 sample (${preset}) -> ${resolved}`);
+    return;
+  }
+
+  if (command === "guard") {
+    const sub = positionals[0] ?? "install";
+    const cwd = process.cwd();
+    if (sub === "status") {
+      const status = getDicomGuardStatus(cwd);
+      if (flags.json) console.log(JSON.stringify(status, null, 2));
+      else {
+        console.log(`dicomguard guard status (${status.cwd})`);
+        console.log(`  git pre-commit hook : ${status.gitHookInstalled ? "installed" : "missing"}`);
+        console.log(`  .mcp.json server    : ${status.mcpConfigured ? "configured" : "missing"}`);
+      }
+      return;
+    }
+    const res = installDicomGuards({
+      cwd,
+      profile,
+      dryRun: Boolean(flags["dry-run"]),
+      git: !flags["no-git"],
+      mcp: !flags["no-mcp"],
+    });
+    if (flags.json) console.log(JSON.stringify(res, null, 2));
+    else {
+      console.log(res.dryRun ? "dicomguard guard (dry-run):" : "dicomguard guard installed:");
+      console.log(`  git pre-commit hook : ${res.installedGitHook ? res.gitHookPath : "skipped"}`);
+      console.log(
+        `  .mcp.json server    : ${res.installedMcpConfig ? res.mcpConfigPath : "skipped"}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "inspect") {
+    const file = positionals[0];
+    if (!file) {
+      console.error("Usage: dicomguard inspect <file.dcm>");
+      process.exit(1);
+    }
+    const bytes = new Uint8Array(fs.readFileSync(path.resolve(file)));
+    const info = inspectDicom(bytes);
+    if (flags.json) {
+      console.log(JSON.stringify(info, null, 2));
+      return;
+    }
+    console.log(`\ndicomguard inspect: ${file}`);
+    console.log(
+      `  TransferSyntax: ${info.transferSyntaxUid} | Elements: ${info.elementCount} | Private: ${info.privateTagCount} | BurnedInRisk: ${info.burnedInRisk.riskLevel.toUpperCase()}`,
+    );
+    console.log(`  PixelData: ${info.pixelDataBytes} bytes (SHA-256 ${info.pixelDataSha256})`);
+    for (const el of info.elements) {
+      console.log(`  (${el.tag}) [${el.vr}] ${el.name.padEnd(32)} ${el.preview}`);
+    }
+    console.log();
+    return;
+  }
+
+  if (command === "clean") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard clean <file.dcm> [-o <out.dcm>] [--write] [--profile basic|retain-dates-shifted|retain-device]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+    const seedVault =
+      typeof flags.vault === "string"
+        ? (JSON.parse(fs.readFileSync(path.resolve(flags.vault), "utf-8")) as UidVaultData)
+        : undefined;
+
+    const res = deidentifyDicom(bytes, { profile, keepPrivate, secret, vault: seedVault });
+    if (typeof flags["vault-out"] === "string") {
+      writeTextOut(flags["vault-out"], `${JSON.stringify(res.vault, null, 2)}\n`);
+    }
+    if (flags.write && res.changed) {
+      fs.writeFileSync(`${abs}.dicomguard.bak`, bytes);
+      fs.writeFileSync(abs, res.bytes);
+    }
+    const targetOut =
+      outputPath ?? (flags.write ? undefined : `${abs.replace(/\.dcm$/i, "")}.safe.dcm`);
+    if (targetOut) {
+      const resolvedOut = path.resolve(targetOut);
+      fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
+      fs.writeFileSync(resolvedOut, res.bytes);
+    }
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            bytes: undefined,
+            outputFile: targetOut ?? (flags.write ? abs : undefined),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard clean: modified=${res.modifiedTags}, removed=${res.removedTags}, remappedUIDs=${res.remappedUids}, pixelDataIntact=${res.pixelDataIntact} -> ${targetOut ?? abs}`,
+      );
+    }
+    return;
+  }
+
+  // Default: scan
+  const cwd = process.cwd();
+  const targets = positionals.length > 0 ? positionals : ["."];
+  const filePaths = flags.staged
+    ? collectStagedDicomFiles(cwd)
+    : targets.flatMap(collectDicomFiles);
+  const fileResults: DicomFileScanResult[] = filePaths.map((abs) => {
+    const raw = new Uint8Array(fs.readFileSync(abs));
+    return scanDicom(raw, {
+      file: path.relative(cwd, abs) || path.basename(abs),
+      profile,
+      keepPrivate,
+    });
+  });
+
+  const report = buildMultiDicomReport(APP_VERSION, fileResults, profile);
+  let rendered: string;
+  if (flags.sarif) {
+    rendered = formatDicomScanSarif(report, DICOM_CONFIDENTIALITY_RULES);
+  } else if (flags.json) {
+    rendered = formatDicomScanJson(report);
+  } else if (flags.markdown) {
+    rendered = formatDicomScanMarkdown(report, { summaryOnly: Boolean(flags["summary-only"]) });
+  } else if (flags.junit) {
+    rendered = formatDicomScanJunit(report);
+  } else if (flags.badge) {
+    rendered = formatDicomBadgeMarkdown(report.score, report.profile);
+  } else {
+    const header = `dicomguard v${report.version} | Profile: ${report.profile} | Files: ${report.filesScanned} | Score: ${report.score}/100 (${report.grade}) | Findings: ${report.totalFindings}`;
+    const rows = report.files.flatMap((fr) =>
+      fr.findings.map(
+        (f) =>
+          `  [${f.severity.toUpperCase()}] ${fr.file} (${f.tag}) ${f.tagName} [${f.action}] (${f.maskedValue}) — ${f.regulationRef}`,
+      ),
+    );
+    rendered = [header, ...rows, ""].join("\n");
+  }
+
+  const finalOut = rendered.endsWith("\n") ? rendered : `${rendered}\n`;
+  if (outputPath) writeTextOut(outputPath, finalOut);
+  else process.stdout.write(finalOut);
+
+  const failOn = typeof flags["fail-on"] === "string" ? (flags["fail-on"] as Severity) : undefined;
+  if (failOn && SEVERITY_ORDER[failOn]) {
+    const minLevel = SEVERITY_ORDER[failOn];
+    if (
+      report.files.some((fr) => fr.findings.some((f) => SEVERITY_ORDER[f.severity] >= minLevel))
+    ) {
+      process.exit(1);
+    }
+  }
+
+  const minScoreRaw =
+    typeof flags["min-score"] === "string" ? Number(flags["min-score"]) : undefined;
+  if (minScoreRaw !== undefined && Number.isFinite(minScoreRaw) && report.score < minScoreRaw) {
+    process.exit(1);
+  }
+}
+
+main();

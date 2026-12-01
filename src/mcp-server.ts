@@ -1,0 +1,200 @@
+import { assessBurnedInRisk } from "./burned-in.js";
+import { base64ToBytes, bytesToBase64 } from "./crypto-lite.js";
+import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
+import { parseDicomPart10 } from "./dicom-binary.js";
+import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
+import type { DicomProfile } from "./types.js";
+
+export const MCP_SERVER_VERSION = "0.1.0";
+
+export interface JsonRpcRequest {
+  jsonrpc: string;
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string };
+}
+
+const MCP_TOOLS = [
+  {
+    name: "dicomguard_inspect",
+    description:
+      "Inspect a Base64-encoded binary DICOM Part 10 file for Transfer Syntax, tags, private attributes, burned-in pixel risk, and PixelData SHA-256.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .dcm payload" },
+      },
+      required: ["base64"],
+    },
+  },
+  {
+    name: "dicomguard_scan",
+    description:
+      "Audit a Base64-encoded DICOM (.dcm) payload for unredacted NEMA PS3.15 PHI tags and odd-group private tags.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .dcm payload" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        keepPrivate: { type: "boolean" },
+      },
+      required: ["base64"],
+    },
+  },
+  {
+    name: "dicomguard_deidentify_base64",
+    description:
+      "Anonymize a Base64-encoded DICOM (.dcm) file per NEMA PS3.15 with deterministic 2.25.* UID mapping, signed UidVault, and byte-exact PixelData preservation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .dcm payload" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string" },
+        keepPrivate: { type: "boolean" },
+      },
+      required: ["base64"],
+    },
+  },
+  {
+    name: "dicomguard_burned_in_risk",
+    description:
+      "Evaluate pixel burned-in PHI risk for a Base64-encoded DICOM file from Modality, ImageType, OverlayData, and BurnedInAnnotation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .dcm payload" },
+      },
+      required: ["base64"],
+    },
+  },
+  {
+    name: "dicomguard_list_tags",
+    description:
+      "List built-in NEMA PS3.15 Table E.1-1 confidentiality tag rules supported by dicomguard.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+] as const;
+
+export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
+  const id = req.id ?? null;
+
+  if (req.method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2024-11-05",
+        capabilities: { tools: {} },
+        serverInfo: { name: "dicomguard", version: MCP_SERVER_VERSION },
+      },
+    };
+  }
+
+  if (req.method === "notifications/initialized" || req.method === "ping") {
+    return req.id === undefined ? null : { jsonrpc: "2.0", id, result: {} };
+  }
+
+  if (req.method === "tools/list") {
+    return { jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } };
+  }
+
+  if (req.method === "tools/call") {
+    const params = req.params ?? {};
+    const toolName = String(params.name ?? "");
+    const args = (params.arguments ?? {}) as Record<string, unknown>;
+
+    try {
+      let data: unknown;
+      if (toolName === "dicomguard_list_tags") {
+        data = { total: DICOM_CONFIDENTIALITY_RULES.length, rules: DICOM_CONFIDENTIALITY_RULES };
+      } else {
+        const b64 = String(args.base64 ?? "");
+        const bytes = base64ToBytes(b64);
+        if (toolName === "dicomguard_inspect") {
+          data = inspectDicom(bytes);
+        } else if (toolName === "dicomguard_scan") {
+          data = scanDicom(bytes, {
+            profile: (args.profile as DicomProfile) ?? "basic",
+            keepPrivate: Boolean(args.keepPrivate),
+          });
+        } else if (toolName === "dicomguard_burned_in_risk") {
+          data = assessBurnedInRisk(parseDicomPart10(bytes));
+        } else if (toolName === "dicomguard_deidentify_base64") {
+          const res = deidentifyDicom(bytes, {
+            profile: (args.profile as DicomProfile) ?? "basic",
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+            keepPrivate: Boolean(args.keepPrivate),
+          });
+          data = {
+            ...res,
+            bytes: undefined,
+            base64: bytesToBase64(res.bytes),
+          };
+        } else {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32601, message: `Unknown tool: ${toolName}` },
+          };
+        }
+      }
+
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] },
+      };
+    } catch (err) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  }
+
+  if (req.id === undefined) return null;
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32601, message: `Method not found: ${req.method}` },
+  };
+}
+
+export function startMcpServer(): void {
+  process.stdin.setEncoding("utf-8");
+  let buffer = "";
+  process.stdin.on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const req = JSON.parse(trimmed) as JsonRpcRequest;
+        const resp = handleMcpRequest(req);
+        if (resp) process.stdout.write(`${JSON.stringify(resp)}\n`);
+      } catch (err) {
+        process.stdout.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: err instanceof Error ? err.message : "Parse error" },
+          })}\n`,
+        );
+      }
+    }
+  });
+}
