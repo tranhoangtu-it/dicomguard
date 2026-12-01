@@ -57,7 +57,7 @@ npx dicomguard clean-dir ./ct-study --secret "$UID_KEY" --vault-out uid-vault.js
 # Shift clinical/birth dates deterministically while preserving intervals
 npx dicomguard clean sample-ct.dcm --profile retain-dates-shifted --secret "$UID_KEY" -o sample-ct.shifted.dcm
 
-# Install git pre-commit hook blocking staged .dcm files with unredacted PHI
+# Install git pre-commit hook blocking staged .dcm files with unredacted PHI (also via .pre-commit-hooks.yaml)
 npx dicomguard guard install
 ```
 

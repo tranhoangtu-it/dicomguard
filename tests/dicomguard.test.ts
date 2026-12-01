@@ -9,6 +9,7 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
   buildSampleDicomBytes,
+  buildSampleEncapsulatedDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomSeries,
@@ -154,6 +155,25 @@ describe("dicomguard binary Part 10 parser & NEMA PS3.15 engine", () => {
     expect(studyIds.size).toBe(1);
     expect(seriesIds.size).toBe(1);
     expect(sopIds.size).toBe(3);
+  });
+
+  it("preserves encapsulated JPEG Lossless PixelData byte-for-byte past embedded FFFE,E0DD trap bytes", () => {
+    const enc = buildSampleEncapsulatedDicomBytes();
+    const info = inspectDicom(enc);
+    expect(info.transferSyntaxUid).toBe("1.2.840.10008.1.2.4.70");
+    expect(info.pixelDataBytes).toBe(42);
+    expect(info.privateTagCount).toBe(2);
+
+    const res = deidentifyDicom(enc, { profile: "basic", secret: "encap-secret" });
+    expect(res.pixelDataIntact).toBe(true);
+    expect(res.pixelDataBytesBefore).toBe(42);
+    expect(res.pixelDataBytesAfter).toBe(42);
+    expect(res.pixelDataSha256After).toBe(res.pixelDataSha256Before);
+
+    const postScan = scanDicom(res.bytes, { file: "encap.safe.dcm", profile: "basic" });
+    expect(postScan.findings).toEqual([]);
+    expect(postScan.score).toBe(100);
+    expect(postScan.grade).toBe("A+");
   });
 
   it("supports retain-dates-shifted and retain-device profiles cleanly", () => {

@@ -93,6 +93,34 @@ function readAscii(bytes: Uint8Array, offset: number, length: number): string {
   return out;
 }
 
+function scanEncapsulatedFragmentsEnd(
+  bytes: Uint8Array,
+  startOffset: number,
+  littleEndian: boolean,
+): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = startOffset;
+
+  while (offset + 8 <= bytes.length) {
+    const g = view.getUint16(offset, littleEndian);
+    const e = view.getUint16(offset + 2, littleEndian);
+    const len = view.getUint32(offset + 4, littleEndian);
+    if (g !== 0xfffe) {
+      return scanUndefinedLengthEnd(bytes, startOffset, littleEndian);
+    }
+    offset += 8;
+    if (e === 0xe0dd) {
+      return offset;
+    }
+    if (e === 0xe000 && len !== 0xffffffff) {
+      offset = Math.min(bytes.length, offset + len);
+      continue;
+    }
+    return scanUndefinedLengthEnd(bytes, startOffset, littleEndian);
+  }
+  return bytes.length;
+}
+
 function scanUndefinedLengthEnd(
   bytes: Uint8Array,
   startOffset: number,
@@ -244,7 +272,10 @@ export function parseDicomPart10(input: Uint8Array): ParsedDicom {
     let valEnd = valStart;
     if (length === 0xffffffff) {
       undefinedLength = true;
-      valEnd = scanUndefinedLengthEnd(input, valStart, littleEndian);
+      valEnd =
+        tag === "7FE0,0010"
+          ? scanEncapsulatedFragmentsEnd(input, valStart, littleEndian)
+          : scanUndefinedLengthEnd(input, valStart, littleEndian);
     } else {
       valEnd = Math.min(input.length, valStart + length);
     }
@@ -478,6 +509,78 @@ export function buildSampleDicomBytes(
   return writeDicomPart10({
     preamble: new Uint8Array(128),
     transferSyntaxUid: TRANSFER_SYNTAX.EXPLICIT_VR_LE,
+    elements,
+    byteLength: 0,
+  });
+}
+
+/**
+ * Builds an encapsulated compressed JPEG Lossless DICOM Part 10 sample (`1.2.840.10008.1.2.4.70`)
+ * whose compressed frame intentionally contains embedded `0xFFFE,0xE0DD` trap bytes.
+ */
+export function buildSampleEncapsulatedDicomBytes(): Uint8Array {
+  // Compressed JPEG frame payload containing literal LE (FFFE,E0DD, 0) trap sequence inside frame
+  const compressedFrame = new Uint8Array([
+    0xff, 0xd8, 0x11, 0x22, 0xfe, 0xff, 0xdd, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x33, 0x44, 0xfe, 0xff,
+    0xff, 0xd9,
+  ]);
+  const encapRaw = new Uint8Array(8 + 8 + compressedFrame.length + 8);
+  const encapView = new DataView(encapRaw.buffer);
+  // Basic Offset Table (empty)
+  encapView.setUint16(0, 0xfffe, true);
+  encapView.setUint16(2, 0xe000, true);
+  encapView.setUint32(4, 0, true);
+  // Frame 1 item
+  encapView.setUint16(8, 0xfffe, true);
+  encapView.setUint16(10, 0xe000, true);
+  encapView.setUint32(12, compressedFrame.length, true);
+  encapRaw.set(compressedFrame, 16);
+  // Sequence Delimitation Item
+  const delimOff = 16 + compressedFrame.length;
+  encapView.setUint16(delimOff, 0xfffe, true);
+  encapView.setUint16(delimOff + 2, 0xe0dd, true);
+  encapView.setUint32(delimOff + 4, 0, true);
+
+  const elements: DicomElement[] = [
+    {
+      group: 0x0002,
+      element: 0x0001,
+      tag: "0002,0001",
+      vr: "OB",
+      explicitVr: true,
+      rawValue: new Uint8Array([0x00, 0x01]),
+    },
+    makeEl(0x0002, 0x0002, "UI", "1.2.840.10008.5.1.4.1.1.2"),
+    makeEl(0x0002, 0x0003, "UI", "1.2.826.0.1.3680043.8.498.8101"),
+    makeEl(0x0002, 0x0010, "UI", "1.2.840.10008.1.2.4.70"),
+    makeEl(0x0008, 0x0016, "UI", "1.2.840.10008.5.1.4.1.1.2"),
+    makeEl(0x0008, 0x0018, "UI", "1.2.826.0.1.3680043.8.498.8101"),
+    makeEl(0x0008, 0x0060, "CS", "CT"),
+    makeEl(0x0009, 0x0010, "LO", "DICOMGUARD_VENDOR_EXT"),
+    makeEl(0x0009, 0x1010, "LT", "Encapsulated compressed study note"),
+    makeEl(0x0010, 0x0010, "PN", "Vance^Compressed^Test"),
+    makeEl(0x0010, 0x0020, "LO", "MRN-ENCAP-9001"),
+    makeEl(0x0020, 0x000d, "UI", "1.2.826.0.1.3680043.8.498.8100"),
+    makeEl(0x0020, 0x000e, "UI", "1.2.826.0.1.3680043.8.498.8102"),
+    makeUint16El(0x0028, 0x0002, 1),
+    makeEl(0x0028, 0x0004, "CS", "MONOCHROME2"),
+    makeUint16El(0x0028, 0x0010, 16),
+    makeUint16El(0x0028, 0x0011, 16),
+    makeUint16El(0x0028, 0x0100, 16),
+    {
+      group: 0x7fe0,
+      element: 0x0010,
+      tag: "7FE0,0010",
+      vr: "OB",
+      explicitVr: true,
+      rawValue: encapRaw,
+      undefinedLength: true,
+    },
+  ];
+
+  return writeDicomPart10({
+    preamble: new Uint8Array(128),
+    transferSyntaxUid: "1.2.840.10008.1.2.4.70",
     elements,
     byteLength: 0,
   });

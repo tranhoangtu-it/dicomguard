@@ -1,0 +1,6 @@
+- id: dicomguard
+  name: dicomguard binary DICOM PHI scan
+  description: Audit staged .dcm/.dicom imaging files for NEMA PS3.15 PHI tags, private tags, and burned-in risk
+  entry: dicomguard scan --staged --fail-on high
+  language: node
+  pass_filenames: false
