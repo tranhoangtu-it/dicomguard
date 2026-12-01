@@ -11,6 +11,7 @@ import {
   buildSampleDicomBytes,
   bytesToBase64,
   deidentifyDicom,
+  deidentifyDicomSeries,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
@@ -105,6 +106,54 @@ describe("dicomguard binary Part 10 parser & NEMA PS3.15 engine", () => {
     expect(uid1).not.toBe(uid3);
     expect(uid1.length).toBeLessThanOrEqual(64);
     expect(uid1).toMatch(/^2\.25\.[1-9]\d*$/);
+  });
+
+  it("anonymizes multi-slice CT series with shared StudyInstanceUID/SeriesInstanceUID and distinct SOPInstanceUIDs", () => {
+    const studyUid = "1.2.826.0.1.3680043.8.498.5000";
+    const seriesUid = "1.2.826.0.1.3680043.8.498.5002";
+    const slices = [1, 2, 3].map((n) => ({
+      name: `slice-0${n}.dcm`,
+      bytes: buildSampleDicomBytes("ct-chest", {
+        studyUid,
+        seriesUid,
+        sopUid: `1.2.826.0.1.3680043.8.498.501${n}`,
+        instanceNumber: String(n),
+      }),
+    }));
+
+    const seriesRes = deidentifyDicomSeries(slices, {
+      profile: "basic",
+      secret: "series-secret",
+    });
+    expect(seriesRes.sliceCount).toBe(3);
+    expect(seriesRes.allPixelDataIntact).toBe(true);
+    expect(verifyUidVault(seriesRes.vault, "series-secret")).toBe(true);
+
+    const studyIds = new Set<string>();
+    const seriesIds = new Set<string>();
+    const sopIds = new Set<string>();
+
+    for (const s of seriesRes.slices) {
+      const inspected = inspectDicom(s.bytes);
+      const st = inspected.elements.find((e) => e.tag === "0020,000D")?.preview ?? "";
+      const sr = inspected.elements.find((e) => e.tag === "0020,000E")?.preview ?? "";
+      const sop = inspected.elements.find((e) => e.tag === "0008,0018")?.preview ?? "";
+      const metaSop = inspected.elements.find((e) => e.tag === "0002,0003")?.preview ?? "";
+      expect(st).toMatch(/^2\.25\.\d+$/);
+      expect(metaSop).toBe(sop);
+      studyIds.add(st);
+      seriesIds.add(sr);
+      sopIds.add(sop);
+
+      const post = scanDicom(s.bytes, { file: s.name, profile: "basic" });
+      expect(post.findings).toEqual([]);
+      expect(post.score).toBe(100);
+      expect(post.grade).toBe("A+");
+    }
+
+    expect(studyIds.size).toBe(1);
+    expect(seriesIds.size).toBe(1);
+    expect(sopIds.size).toBe(3);
   });
 
   it("supports retain-dates-shifted and retain-device profiles cleanly", () => {
@@ -237,5 +286,44 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     });
     expect(cleanBadge).toContain("DICOM_PS3.15-100%2F100_basic-10B981");
     expect(sha256HexBytes(fs.readFileSync(vaultPath))).toHaveLength(64);
+
+    const seriesInDir = path.join(tmpDir, "study-in", "series-1");
+    const seriesOutDir = path.join(tmpDir, "study-out");
+    const seriesVault = path.join(tmpDir, "study-vault.json");
+    fs.mkdirSync(seriesInDir, { recursive: true });
+    for (let i = 1; i <= 2; i++) {
+      fs.writeFileSync(
+        path.join(seriesInDir, `img-${i}.dcm`),
+        buildSampleDicomBytes("ct-chest", {
+          studyUid: "1.2.826.0.1.3680043.8.498.7100",
+          seriesUid: "1.2.826.0.1.3680043.8.498.7102",
+          sopUid: `1.2.826.0.1.3680043.8.498.711${i}`,
+          instanceNumber: String(i),
+        }),
+      );
+    }
+
+    const cleanDirRes = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          cliPath,
+          "clean-dir",
+          path.join(tmpDir, "study-in"),
+          "-o",
+          seriesOutDir,
+          "--secret",
+          "dir-sec",
+          "--vault-out",
+          seriesVault,
+          "--json",
+        ],
+        { encoding: "utf-8" },
+      ),
+    ) as { sliceCount: number; allPixelDataIntact: boolean };
+    expect(cleanDirRes.sliceCount).toBe(2);
+    expect(cleanDirRes.allPixelDataIntact).toBe(true);
+    expect(fs.existsSync(path.join(seriesOutDir, "series-1", "img-1.dcm"))).toBe(true);
+    expect(fs.existsSync(seriesVault)).toBe(true);
   });
 });

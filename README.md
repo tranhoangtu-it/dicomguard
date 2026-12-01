@@ -51,6 +51,9 @@ npx dicomguard scan ./studies --sarif -o dicomguard.sarif
 # De-identify per NEMA PS3.15 (preserves 7FE0,0010 PixelData byte-for-byte)
 npx dicomguard clean sample-ct.dcm --secret "$UID_KEY" --vault-out uid-vault.json -o sample-ct.safe.dcm
 
+# Batch-anonymize a multi-slice CT/MR study folder sharing a single signed UidVault
+npx dicomguard clean-dir ./ct-study --secret "$UID_KEY" --vault-out uid-vault.json -o ./ct-study-safe
+
 # Shift clinical/birth dates deterministically while preserving intervals
 npx dicomguard clean sample-ct.dcm --profile retain-dates-shifted --secret "$UID_KEY" -o sample-ct.shifted.dcm
 
@@ -99,6 +102,7 @@ Or manage/install alongside your existing stack via [`mcphub`](https://github.co
 import {
   buildSampleDicomBytes,
   deidentifyDicom,
+  deidentifyDicomSeries,
   inspectDicom,
   scanDicom,
   verifyUidVault,

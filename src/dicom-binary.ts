@@ -394,11 +394,23 @@ function makeUint16El(group: number, element: number, value: number): DicomEleme
  */
 export function buildSampleDicomBytes(
   preset: "ct-chest" | "ultrasound-burned" = "ct-chest",
+  overrides?: {
+    sopUid?: string;
+    studyUid?: string;
+    seriesUid?: string;
+    instanceNumber?: string;
+  },
 ): Uint8Array {
   const isUs = preset === "ultrasound-burned";
-  const sopUid = isUs ? "1.2.826.0.1.3680043.8.498.9001" : "1.2.826.0.1.3680043.8.498.1001";
-  const studyUid = isUs ? "1.2.826.0.1.3680043.8.498.9000" : "1.2.826.0.1.3680043.8.498.1000";
-  const seriesUid = isUs ? "1.2.826.0.1.3680043.8.498.9002" : "1.2.826.0.1.3680043.8.498.1002";
+  const sopUid =
+    overrides?.sopUid ??
+    (isUs ? "1.2.826.0.1.3680043.8.498.9001" : "1.2.826.0.1.3680043.8.498.1001");
+  const studyUid =
+    overrides?.studyUid ??
+    (isUs ? "1.2.826.0.1.3680043.8.498.9000" : "1.2.826.0.1.3680043.8.498.1000");
+  const seriesUid =
+    overrides?.seriesUid ??
+    (isUs ? "1.2.826.0.1.3680043.8.498.9002" : "1.2.826.0.1.3680043.8.498.1002");
 
   // 16x16 16-bit synthetic grayscale gradient pixel buffer (512 bytes)
   const pixelBytes = new Uint8Array(16 * 16 * 2);
@@ -443,6 +455,7 @@ export function buildSampleDicomBytes(
     makeEl(0x0020, 0x000d, "UI", studyUid),
     makeEl(0x0020, 0x000e, "UI", seriesUid),
     makeEl(0x0020, 0x0010, "SH", "STUDY-2026-09"),
+    ...(overrides?.instanceNumber ? [makeEl(0x0020, 0x0013, "IS", overrides.instanceNumber)] : []),
     makeUint16El(0x0028, 0x0002, 1),
     makeEl(0x0028, 0x0004, "CS", "MONOCHROME2"),
     makeUint16El(0x0028, 0x0010, 16),

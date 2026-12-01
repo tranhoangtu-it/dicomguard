@@ -145,3 +145,23 @@ export interface DicomDeidentifyResult {
   findings: DicomPhiFinding[];
   vault: UidVaultData;
 }
+
+export interface DicomSeriesSliceInput {
+  name: string;
+  bytes: Uint8Array;
+}
+
+export interface DicomSeriesSliceResult extends DicomDeidentifyResult {
+  name: string;
+}
+
+export interface DicomSeriesDeidentifyResult {
+  profile: DicomProfile;
+  sliceCount: number;
+  allPixelDataIntact: boolean;
+  totalRemovedTags: number;
+  totalModifiedTags: number;
+  totalRemappedUids: number;
+  slices: DicomSeriesSliceResult[];
+  vault: UidVaultData;
+}

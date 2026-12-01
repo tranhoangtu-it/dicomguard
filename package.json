@@ -1,6 +1,6 @@
 {
   "name": "dicomguard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency binary DICOM Part 10 inspector, NEMA PS3.15 de-identifier, burned-in PHI risk detector & MCP server — 100% offline.",
   "type": "module",
   "license": "MIT",

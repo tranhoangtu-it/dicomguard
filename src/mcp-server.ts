@@ -5,7 +5,7 @@ import { parseDicomPart10 } from "./dicom-binary.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.1.0";
+export const MCP_SERVER_VERSION = "0.2.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;

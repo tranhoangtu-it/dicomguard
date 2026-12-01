@@ -8,6 +8,7 @@ import {
   buildMultiDicomReport,
   buildSampleDicomBytes,
   deidentifyDicom,
+  deidentifyDicomSeries,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
   formatDicomScanJunit,
@@ -31,13 +32,14 @@ function printHelp(): void {
   console.log(`dicomguard v${APP_VERSION} — Zero-dependency Binary DICOM Part 10 & NEMA PS3.15 De-identifier
 
 Usage:
-  dicomguard inspect <file.dcm>    Dump DICOM Transfer Syntax, tags, private attrs & PixelData SHA-256
-  dicomguard scan [path...]        Audit .dcm files/dirs for unredacted PHI & burned-in risk
-  dicomguard clean <file.dcm>      Anonymize binary DICOM per NEMA PS3.15 (PixelData preserved byte-for-byte)
-  dicomguard sample -o <file.dcm>  Generate a synthetic binary DICOM Part 10 CT/US test file
-  dicomguard tags                  List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
-  dicomguard guard <install|status> Install git pre-commit (.dcm --staged) & .mcp.json configuration
-  dicomguard mcp                   Start stdio JSON-RPC 2.0 MCP server
+  dicomguard inspect <file.dcm>         Dump DICOM Transfer Syntax, tags, private attrs & PixelData SHA-256
+  dicomguard scan [path...]             Audit .dcm files/dirs for unredacted PHI & burned-in risk
+  dicomguard clean <file.dcm>           Anonymize binary DICOM per NEMA PS3.15 (PixelData preserved byte-for-byte)
+  dicomguard clean-dir <in-dir>         Batch-anonymize multi-slice DICOM studies sharing one signed UidVault
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US test file
+  dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
+  dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
+  dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>  NEMA profile (default: basic)
@@ -50,6 +52,7 @@ Options:
   --write                                               Update .dcm in-place with .dicomguard.bak backup
   --staged                                              Scan only git staged .dcm/.dicom files
   --dry-run                                             Preview guard hooks without writing files
+  --no-tip                                              Suppress interactive GitHub star tip banner
   --json | --sarif | --markdown | --junit | --badge     Output format
   --summary-only                                        Omit tag finding rows in Markdown
   --fail-on <critical|high|medium|low>                  Exit 1 if severity threshold reached
@@ -158,7 +161,16 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  const known = new Set(["inspect", "scan", "clean", "sample", "tags", "guard", "mcp"]);
+  const known = new Set([
+    "inspect",
+    "scan",
+    "clean",
+    "clean-dir",
+    "sample",
+    "tags",
+    "guard",
+    "mcp",
+  ]);
   const first = positionals[0] ?? "";
   if (known.has(first)) {
     return { command: first, positionals: positionals.slice(1), flags };
@@ -276,6 +288,77 @@ function main(): void {
       console.log(`  (${el.tag}) [${el.vr}] ${el.name.padEnd(32)} ${el.preview}`);
     }
     console.log();
+    return;
+  }
+
+  if (command === "clean-dir") {
+    const inputDir = positionals[0];
+    if (!inputDir) {
+      console.error(
+        "Usage: dicomguard clean-dir <input-dir> [-o <output-dir>] [--profile basic|retain-dates-shifted|retain-device] [--vault <vault.json>] [--vault-out <vault.json>] [--json] [--no-tip]",
+      );
+      process.exit(1);
+    }
+    const absIn = path.resolve(inputDir);
+    const absOut = path.resolve(outputPath ?? `${absIn}-safe`);
+    const filePaths = collectDicomFiles(absIn);
+    if (filePaths.length === 0) {
+      console.error(`No DICOM files found in ${inputDir}`);
+      process.exit(1);
+    }
+    const seedVault =
+      typeof flags.vault === "string"
+        ? (JSON.parse(fs.readFileSync(path.resolve(flags.vault), "utf-8")) as UidVaultData)
+        : undefined;
+    const slices = filePaths.map((absFile) => ({
+      name: path.relative(absIn, absFile) || path.basename(absFile),
+      bytes: new Uint8Array(fs.readFileSync(absFile)),
+    }));
+    const seriesRes = deidentifyDicomSeries(slices, {
+      profile,
+      keepPrivate,
+      secret,
+      vault: seedVault,
+    });
+
+    for (const slice of seriesRes.slices) {
+      const targetFile = path.join(absOut, slice.name);
+      fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+      fs.writeFileSync(targetFile, slice.bytes);
+    }
+    if (typeof flags["vault-out"] === "string") {
+      writeTextOut(flags["vault-out"], `${JSON.stringify(seriesRes.vault, null, 2)}\n`);
+    }
+
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            profile: seriesRes.profile,
+            inputDir: absIn,
+            outputDir: absOut,
+            sliceCount: seriesRes.sliceCount,
+            allPixelDataIntact: seriesRes.allPixelDataIntact,
+            totalRemovedTags: seriesRes.totalRemovedTags,
+            totalModifiedTags: seriesRes.totalModifiedTags,
+            totalRemappedUids: seriesRes.totalRemappedUids,
+            slices: seriesRes.slices.map(({ bytes: _b, vault: _v, ...meta }) => meta),
+            vault: seriesRes.vault,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard clean-dir: slices=${seriesRes.sliceCount}, modified=${seriesRes.totalModifiedTags}, removed=${seriesRes.totalRemovedTags}, remappedUIDs=${seriesRes.totalRemappedUids}, allPixelDataIntact=${seriesRes.allPixelDataIntact} -> ${absOut}`,
+      );
+      if (process.stdout.isTTY && !flags["no-tip"] && !process.env.CI) {
+        console.log(
+          "Tip: Find dicomguard useful? Star it at https://github.com/tranhoangtu-it/dicomguard (--no-tip to hide)",
+        );
+      }
+    }
     return;
   }
 

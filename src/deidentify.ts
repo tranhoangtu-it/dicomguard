@@ -23,9 +23,13 @@ import type {
   DicomInspectResult,
   DicomPhiFinding,
   DicomProfile,
+  DicomSeriesDeidentifyResult,
+  DicomSeriesSliceInput,
+  DicomSeriesSliceResult,
   MultiDicomScanReport,
   ParsedDicom,
   Severity,
+  UidVaultData,
 } from "./types.js";
 
 const DEVICE_RETAIN_TAGS = new Set(["0008,1010", "0018,1000", "0018,1030"]);
@@ -451,6 +455,57 @@ export function deidentifyDicom(
     burnedInRisk,
     findings,
     vault: signedVault,
+  };
+}
+
+/**
+ * De-identifies an ordered multi-slice DICOM study/series while preserving shared StudyInstanceUID &
+ * SeriesInstanceUID across slices via a single HMAC-signed UidVault.
+ */
+export function deidentifyDicomSeries(
+  slices: DicomSeriesSliceInput[],
+  options: DicomDeidentifyOptions = {},
+): DicomSeriesDeidentifyResult {
+  const profile: DicomProfile = options.profile ?? "basic";
+  const secret = options.secret ?? "dicomguard-local-key";
+  let runningVault: UidVaultData = createEmptyVault(profile, options.vault);
+
+  const results: DicomSeriesSliceResult[] = [];
+  let allPixelDataIntact = true;
+  let totalRemovedTags = 0;
+  let totalModifiedTags = 0;
+  let totalRemappedUids = 0;
+
+  for (const slice of slices) {
+    const res = deidentifyDicom(slice.bytes, { ...options, profile, secret, vault: runningVault });
+    runningVault = res.vault;
+    allPixelDataIntact = allPixelDataIntact && res.pixelDataIntact;
+    totalRemovedTags += res.removedTags;
+    totalModifiedTags += res.modifiedTags;
+    totalRemappedUids += res.remappedUids;
+    results.push({ name: slice.name, ...res });
+  }
+
+  const finalVault = signUidVault(
+    {
+      version: runningVault.version,
+      profile: runningVault.profile,
+      createdAt: runningVault.createdAt,
+      uidMap: runningVault.uidMap,
+      dateShifts: runningVault.dateShifts,
+    },
+    secret,
+  );
+
+  return {
+    profile,
+    sliceCount: results.length,
+    allPixelDataIntact,
+    totalRemovedTags,
+    totalModifiedTags,
+    totalRemappedUids,
+    slices: results,
+    vault: finalVault,
   };
 }
 
