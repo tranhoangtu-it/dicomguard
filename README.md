@@ -38,9 +38,10 @@ Radiology AI teams and medical-imaging engineers preparing `.dcm` datasets hit f
 ## Quick Start
 
 ```bash
-# Generate synthetic CT or high-risk Ultrasound DICOM Part 10 fixtures
+# Generate synthetic CT, high-risk Ultrasound, or DICOM Structured Report (SR) fixtures
 npx dicomguard sample --preset ct-chest -o sample-ct.dcm
 npx dicomguard sample --preset ultrasound-burned -o sample-us.dcm
+npx dicomguard sample --preset sr-report -o sample-sr.dcm
 
 # Inspect binary headers, private tags, burned-in risk, and PixelData SHA-256
 npx dicomguard inspect sample-ct.dcm

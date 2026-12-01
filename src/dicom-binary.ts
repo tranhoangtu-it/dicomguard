@@ -569,7 +569,7 @@ function makeUint16El(group: number, element: number, value: number): DicomEleme
  * Builds a deterministic binary DICOM Part 10 sample buffer with synthetic PHI and 16x16 PixelData.
  */
 export function buildSampleDicomBytes(
-  preset: "ct-chest" | "ultrasound-burned" = "ct-chest",
+  preset: "ct-chest" | "ultrasound-burned" | "sr-report" = "ct-chest",
   overrides?: {
     sopUid?: string;
     studyUid?: string;
@@ -577,6 +577,96 @@ export function buildSampleDicomBytes(
     instanceNumber?: string;
   },
 ): Uint8Array {
+  if (preset === "sr-report") {
+    const sopUid = overrides?.sopUid ?? "1.2.826.0.1.3680043.8.498.9501";
+    const studyUid = overrides?.studyUid ?? "1.2.826.0.1.3680043.8.498.9500";
+    const seriesUid = overrides?.seriesUid ?? "1.2.826.0.1.3680043.8.498.9502";
+    const conceptCode = serializeSequenceItems(
+      [
+        [
+          makeEl(0x0008, 0x0100, "SH", "59776-5"),
+          makeEl(0x0008, 0x0102, "SH", "LN"),
+          makeEl(0x0008, 0x0104, "LO", "Procedure Findings"),
+        ],
+      ],
+      false,
+      true,
+    );
+    const contentSeq = serializeSequenceItems(
+      [
+        [
+          {
+            group: 0x0040,
+            element: 0xa043,
+            tag: "0040,A043",
+            vr: "SQ",
+            explicitVr: true,
+            rawValue: conceptCode,
+          },
+          makeEl(0x0040, 0xa123, "PN", "Carter^Elena^M"),
+          makeEl(0x0040, 0xa124, "UI", "1.2.826.0.1.3680043.8.498.9599"),
+          makeEl(0x0040, 0xa120, "DT", "20260418093000"),
+          makeEl(
+            0x0040,
+            0xa160,
+            "UT",
+            "Impression: Patient: Carter, Elena (MRN-SR-9910) DOB 1979-08-24 has a 14.2 mm RUL nodule (SUVmax 6.4). Follow up Dr. Marcus Vance (dr.vance@clinic.org, 415-555-0192).",
+          ),
+        ],
+      ],
+      false,
+      true,
+    );
+    const srElements: DicomElement[] = [
+      {
+        group: 0x0002,
+        element: 0x0001,
+        tag: "0002,0001",
+        vr: "OB",
+        explicitVr: true,
+        rawValue: new Uint8Array([0x00, 0x01]),
+      },
+      makeEl(0x0002, 0x0002, "UI", "1.2.840.10008.5.1.4.1.1.88.11"),
+      makeEl(0x0002, 0x0003, "UI", sopUid),
+      makeEl(0x0002, 0x0010, "UI", TRANSFER_SYNTAX.EXPLICIT_VR_LE),
+      makeEl(0x0008, 0x0005, "CS", "ISO_IR 192"),
+      makeEl(0x0008, 0x0016, "UI", "1.2.840.10008.5.1.4.1.1.88.11"),
+      makeEl(0x0008, 0x0018, "UI", sopUid),
+      makeEl(0x0008, 0x0020, "DA", "20260418"),
+      makeEl(0x0008, 0x0023, "DA", "20260418"),
+      makeEl(0x0008, 0x0050, "SH", "ACC-SR-9910"),
+      makeEl(0x0008, 0x0060, "CS", "SR"),
+      makeEl(0x0008, 0x0080, "LO", "St. Jude Radiology Center"),
+      makeEl(0x0010, 0x0010, "PN", "Carter^Elena^M"),
+      makeEl(0x0010, 0x0020, "LO", "MRN-SR-9910"),
+      makeEl(0x0010, 0x0030, "DA", "19790824"),
+      makeEl(
+        0x0010,
+        0x4000,
+        "LT",
+        "Patient: Elena Carter | Prior CT showed HU +42 L4-L5; email dr.vance@clinic.org",
+      ),
+      makeEl(0x0020, 0x000d, "UI", studyUid),
+      makeEl(0x0020, 0x000e, "UI", seriesUid),
+      makeEl(0x0040, 0xa027, "LO", "St. Jude Radiology Dept"),
+      makeEl(0x0040, 0xa075, "PN", "Vance^Marcus^MD"),
+      {
+        group: 0x0040,
+        element: 0xa730,
+        tag: "0040,A730",
+        vr: "SQ",
+        explicitVr: true,
+        rawValue: contentSeq,
+      },
+    ];
+    return writeDicomPart10({
+      preamble: new Uint8Array(128),
+      transferSyntaxUid: TRANSFER_SYNTAX.EXPLICIT_VR_LE,
+      elements: srElements,
+      byteLength: 0,
+    });
+  }
+
   const isUs = preset === "ultrasound-burned";
   const sopUid =
     overrides?.sopUid ??

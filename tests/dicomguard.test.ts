@@ -387,4 +387,55 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postScan.score).toBe(100);
     expect(postScan.grade).toBe("A+");
   });
+
+  it("scrubs PHI inside DICOM Structured Reports (0040,A730) & narrative TextValue while preserving radiology metrics", () => {
+    const srBytes = buildSampleDicomBytes("sr-report");
+    const initialScan = scanDicom(srBytes, { file: "sr-chest.dcm" });
+    expect(initialScan.modality).toBe("SR");
+    expect(initialScan.findings.some((f) => f.tag === "0040,A075")).toBe(true);
+    expect(initialScan.findings.some((f) => f.tag === "0040,A123")).toBe(true);
+    expect(initialScan.findings.some((f) => f.tag === "0040,A160")).toBe(true);
+    expect(initialScan.findings.some((f) => f.tag === "0010,4000")).toBe(true);
+
+    const cleaned = deidentifyDicom(srBytes, { profile: "basic", secret: "sr-secret" });
+    expect(cleaned.pixelDataIntact).toBe(true);
+
+    const reparsed = parseDicomPart10(cleaned.bytes);
+    const contentSeq = reparsed.elements.find((el) => el.tag === "0040,A730");
+    expect(contentSeq).toBeDefined();
+    const items = parseSequenceItems(contentSeq?.rawValue ?? new Uint8Array(), false, true);
+    expect(items).toHaveLength(1);
+    const textValEl = items?.[0]?.find((el) => el.tag === "0040,A160");
+    const scrubbedText = Buffer.from(textValEl?.rawValue ?? [])
+      .toString("utf-8")
+      .trim();
+    expect(scrubbedText).toContain("14.2 mm RUL nodule (SUVmax 6.4)");
+    expect(scrubbedText).not.toContain("Carter, Elena");
+    expect(scrubbedText).not.toContain("MRN-SR-9910");
+    expect(scrubbedText).not.toContain("dr.vance@clinic.org");
+    expect(scrubbedText).not.toContain("415-555-0192");
+
+    const commentsEl = reparsed.elements.find((el) => el.tag === "0010,4000");
+    const commentsText = Buffer.from(commentsEl?.rawValue ?? [])
+      .toString("utf-8")
+      .trim();
+    expect(commentsText).toContain("HU +42 L4-L5");
+    expect(commentsText).not.toContain("Elena Carter");
+
+    const postScan = scanDicom(cleaned.bytes, { file: "sr-chest.safe.dcm" });
+    expect(postScan.findings).toHaveLength(0);
+    expect(postScan.score).toBe(100);
+    expect(postScan.grade).toBe("A+");
+
+    const shifted = deidentifyDicom(srBytes, {
+      profile: "retain-dates-shifted",
+      secret: "sr-shift-secret",
+    });
+    const shiftedSeq = shifted.bytes;
+    const postShifted = scanDicom(shiftedSeq, {
+      file: "sr-chest.shifted.dcm",
+      profile: "retain-dates-shifted",
+    });
+    expect(postShifted.score).toBe(100);
+  });
 });

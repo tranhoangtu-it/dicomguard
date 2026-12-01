@@ -31,7 +31,7 @@ export {
 };
 
 export interface BrowserDicomPreset {
-  id: "ct-chest" | "ultrasound-burned";
+  id: "ct-chest" | "ultrasound-burned" | "sr-report";
   label: string;
   description: string;
 }
@@ -48,5 +48,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "High-Risk Ultrasound (.dcm)",
     description:
       "Synthetic US Secondary Capture with BurnedInAnnotation=YES & patient identifiers.",
+  },
+  {
+    id: "sr-report",
+    label: "Structured Report SR (.dcm)",
+    description:
+      "Synthetic DICOM SR (`0040,A730`) with PersonName, VerifyingObserver, & narrative TextValue PHI.",
   },
 ];

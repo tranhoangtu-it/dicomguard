@@ -17,7 +17,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "dicomguard",
-    "softwareVersion": "0.4.0",
+    "softwareVersion": "0.5.0",
     "applicationCategory": "SecurityApplication",
     "operatingSystem": "Windows, macOS, Linux",
     "url": "https://tranhoangtu-it.github.io/dicomguard/",
@@ -138,6 +138,7 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button id="presetCtBtn" type="button">Load Sample CT (.dcm)</button>
         <button id="presetUsBtn" type="button">Load High-Risk Ultrasound (.dcm)</button>
+        <button id="presetSrBtn" type="button">Load Structured Report SR (.dcm)</button>
         <label class="file-btn">
           Drop / Open Local .dcm File
           <input id="fileInput" type="file" accept=".dcm,.dicom,application/dicom" hidden />
@@ -315,6 +316,7 @@
 
     document.getElementById("presetCtBtn").addEventListener("click", () => loadSample("ct-chest", "sample-ct-chest.dcm"));
     document.getElementById("presetUsBtn").addEventListener("click", () => loadSample("ultrasound-burned", "sample-ultrasound.dcm"));
+    document.getElementById("presetSrBtn").addEventListener("click", () => loadSample("sr-report", "sample-sr-report.dcm"));
     document.getElementById("runBtn").addEventListener("click", runPipeline);
     document.getElementById("profileSelect").addEventListener("change", runPipeline);
     document.getElementById("keepPrivateChk").addEventListener("change", runPipeline);

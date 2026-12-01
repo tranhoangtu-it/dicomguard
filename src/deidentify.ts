@@ -17,6 +17,7 @@ import {
   writeDicomPart10,
 } from "./dicom-binary.js";
 import { DICOM_RULE_BY_TAG, formatTagHex, isPrivateGroup, lookupTagName } from "./dictionary.js";
+import { scrubDicomNarrativeText } from "./sr-text.js";
 import {
   type DicomDeidentifyOptions,
   type DicomDeidentifyResult,
@@ -36,6 +37,7 @@ import {
 } from "./types.js";
 
 const DEVICE_RETAIN_TAGS = new Set(["0008,1010", "0018,1000", "0018,1030"]);
+const NARRATIVE_TEXT_TAGS = new Set(["0040,A160", "0010,4000", "0032,4000"]);
 const SHIFT_DATE_TAGS = new Set([
   "0008,0020",
   "0008,0021",
@@ -44,6 +46,7 @@ const SHIFT_DATE_TAGS = new Set([
   "0008,0024",
   "0010,0030",
   "0040,0244",
+  "0040,A121",
 ]);
 
 export function maskDicomValue(raw: string): string {
@@ -165,6 +168,38 @@ function scanElementsRecursive(
         isPrivate: true,
         ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
       });
+      continue;
+    }
+
+    if (NARRATIVE_TEXT_TAGS.has(el.tag)) {
+      const rawNarrative = decodeDicomText(el.rawValue, el.vr).trim();
+      const scrubbedRes = scrubDicomNarrativeText(rawNarrative, {
+        profile,
+        shiftDays: 0,
+        capAgeOver89: true,
+        referenceYear: 2026,
+      });
+      if (
+        scrubbedRes.matchedLabels.length > 0 &&
+        !(
+          profile === "retain-dates-shifted" &&
+          patientIdentityRemoved &&
+          scrubbedRes.matchedLabels.every((l) => l === "date")
+        )
+      ) {
+        findings.push({
+          tag: el.tag,
+          tagName: lookupTagName(el.tag, el.group),
+          vr: el.vr,
+          severity: "high",
+          action: "D",
+          maskedValue: maskDicomValue(rawNarrative),
+          proposedReplacement: `scrub(${scrubbedRes.matchedLabels.join(",")})`,
+          regulationRef: "DICOM PS3.15 SR Narrative Scrubbing / HIPAA Safe Harbor",
+          isPrivate: false,
+          ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+        });
+      }
       continue;
     }
 
@@ -341,6 +376,39 @@ function deidentifyElementsRecursive(
         isPrivate: true,
         ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
       });
+      continue;
+    }
+
+    if (NARRATIVE_TEXT_TAGS.has(el.tag)) {
+      const rawNarrative = decodeDicomText(el.rawValue, el.vr);
+      const scrubbedRes = scrubDicomNarrativeText(rawNarrative, {
+        profile: ctx.profile,
+        shiftDays: ctx.shiftDays,
+        capAgeOver89: ctx.capAgeOver89,
+        referenceYear: ctx.referenceYear,
+      });
+      if (scrubbedRes.matchedLabels.length > 0 && scrubbedRes.scrubbed !== rawNarrative) {
+        ctx.modifiedTags += 1;
+        changedHere = true;
+        ctx.findings.push({
+          tag: el.tag,
+          tagName: lookupTagName(el.tag, el.group),
+          vr: el.vr,
+          severity: "high",
+          action: "D",
+          maskedValue: maskDicomValue(rawNarrative),
+          proposedReplacement: `scrub(${scrubbedRes.matchedLabels.join(",")})`,
+          regulationRef: "DICOM PS3.15 SR Narrative Scrubbing / HIPAA Safe Harbor",
+          isPrivate: false,
+          ...(seqPrefix ? { sequencePath: seqPrefix } : {}),
+        });
+        nextElements.push({
+          ...el,
+          rawValue: encodeDicomText(scrubbedRes.scrubbed, el.vr),
+        });
+      } else {
+        nextElements.push(el);
+      }
       continue;
     }
 

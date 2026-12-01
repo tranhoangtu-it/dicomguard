@@ -43,7 +43,7 @@ Usage:
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>  NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned>                 Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report>       Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -225,8 +225,9 @@ function main(): void {
   }
 
   if (command === "sample") {
-    const preset =
-      (flags.preset as string) === "ultrasound-burned" ? "ultrasound-burned" : "ct-chest";
+    const rawPreset = String(flags.preset ?? "ct-chest");
+    const preset: "ct-chest" | "ultrasound-burned" | "sr-report" =
+      rawPreset === "ultrasound-burned" || rawPreset === "sr-report" ? rawPreset : "ct-chest";
     const bytes = buildSampleDicomBytes(preset);
     const outFile = outputPath ?? positionals[0] ?? `sample-${preset}.dcm`;
     const resolved = path.resolve(outFile);
