@@ -7,6 +7,7 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
   buildSampleBidsSidecarJson,
+  buildSampleBrainVisionText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -17,6 +18,7 @@ import {
   buildSampleNrrdBytes,
   buildSampleSvsBytes,
   deidentifyBidsSidecar,
+  deidentifyBrainVision,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomSeries,
@@ -34,6 +36,7 @@ import {
   formatDicomScanMarkdown,
   formatDicomScanSarif,
   inspectBidsSidecar,
+  inspectBrainVision,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -44,6 +47,7 @@ import {
   inspectNrrd,
   inspectSvsTiff,
   scanBidsSidecar,
+  scanBrainVision,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -82,16 +86,17 @@ Usage:
   dicomguard bids <file.json>           Audit or de-identify BIDS neuroimaging JSON sidecar (dcm2niix)
   dicomguard gifti <file.gii>           Audit or de-identify GIfTI (.gii) cortical surface XML metadata
   dicomguard edf <file.edf>             Audit or de-identify EDF/EDF+/BDF (.edf/.bdf) clinical EEG/PSG waveforms
+  dicomguard brainvision <file.vhdr>    Audit or de-identify BIDS-EEG BrainVision (.vhdr/.vmrk) headers & markers
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -222,6 +227,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "bids",
     "gifti",
     "edf",
+    "brainvision",
     "svs",
     "dicomdir",
     "sample",
@@ -326,6 +332,16 @@ function main(): void {
       const resolved = path.resolve(outFile);
       writeTextOut(resolved, `${jsonText}\n`);
       console.log(`Generated ${jsonText.length} chars BIDS sidecar JSON sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "brainvision") {
+      const bvText = buildSampleBrainVisionText("vhdr");
+      const outFile = outputPath ?? positionals[0] ?? "sample-eeg.vhdr";
+      const resolved = path.resolve(outFile);
+      writeTextOut(resolved, `${bvText}\n`);
+      console.log(
+        `Generated ${bvText.length} chars BrainVision .vhdr header sample -> ${resolved}`,
+      );
       return;
     }
     if (rawPreset === "gifti-surface") {
@@ -1006,6 +1022,54 @@ function main(): void {
     } else {
       console.log(
         `dicomguard dicomdir: records=${res.headerAfter.recordCount}, score=${res.scoreBefore}->${res.scoreAfter}, structurePreserved=${res.directoryStructurePreserved}, refsPreserved=${res.referencedFileIdsPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "brainvision") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard brainvision <file.vhdr|file.vmrk> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [-o <file.safe.vhdr>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawText = fs.readFileSync(abs, "utf-8");
+
+    if (flags["scan-only"]) {
+      const scanRes = scanBrainVision(rawText, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyBrainVision(rawText, { profile, secret });
+    const ext = path.extname(abs) || ".vhdr";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    writeTextOut(outPath, `${res.outputText}\n`);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputText: undefined,
+            outputPath: outPath,
+            header: inspectBrainVision(res.outputText),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard brainvision: format=${res.headerAfter.format}, channels=${res.headerAfter.channelCount}, score=${res.scoreBefore}->${res.scoreAfter} -> ${outPath}`,
       );
     }
     return;

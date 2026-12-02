@@ -1,4 +1,5 @@
 import { deidentifyBidsSidecar, scanBidsSidecar } from "./bids.js";
+import { deidentifyBrainVision, scanBrainVision } from "./brainvision.js";
 import { assessBurnedInRisk } from "./burned-in.js";
 import { base64ToBytes, bytesToBase64 } from "./crypto-lite.js";
 import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
@@ -15,7 +16,7 @@ import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.15.0";
+export const MCP_SERVER_VERSION = "0.16.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -262,6 +263,25 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_brainvision",
+    description:
+      "Scan or de-identify a BIDS-EEG BrainVision Core Data Format (.vhdr header or .vmrk marker) text payload while preserving channel calibrations and sample positions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "BrainVision .vhdr or .vmrk UTF-8 text content" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic date shifts" },
+        anonymizeFilenames: {
+          type: "boolean",
+          description: "Normalize DataFile/MarkerFile references to sub-anon_eeg.*",
+        },
+        scanOnly: { type: "boolean", description: "Audit only without modifying BrainVision text" },
+      },
+      required: ["text"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -324,6 +344,16 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           : deidentifyGifti(rawXml, {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
+            });
+      } else if (toolName === "dicomguard_brainvision") {
+        const rawText = String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        data = args.scanOnly
+          ? scanBrainVision(rawText, profile)
+          : deidentifyBrainVision(rawText, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+              anonymizeFilenames: Boolean(args.anonymizeFilenames),
             });
       } else {
         const b64 = String(args.base64 ?? "");

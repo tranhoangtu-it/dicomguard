@@ -3,6 +3,8 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
+  buildSampleBrainVisionBytes,
+  buildSampleBrainVisionText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -15,6 +17,7 @@ import {
   buildSampleSvsBytes,
   bytesToBase64,
   deidentifyBidsSidecar,
+  deidentifyBrainVision,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomWebJson,
@@ -26,6 +29,7 @@ import {
   deidentifyNrrd,
   deidentifySvsTiff,
   inspectBidsSidecar,
+  inspectBrainVision,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -36,6 +40,8 @@ import {
   inspectNrrd,
   inspectSvsTiff,
   isBidsSidecarJson,
+  isBrainVisionBytes,
+  isBrainVisionText,
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
@@ -48,6 +54,7 @@ import {
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
+  scanBrainVision,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -68,6 +75,8 @@ export {
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
+  buildSampleBrainVisionBytes,
+  buildSampleBrainVisionText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -80,6 +89,7 @@ export {
   buildSampleSvsBytes,
   bytesToBase64,
   deidentifyBidsSidecar,
+  deidentifyBrainVision,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomWebJson,
@@ -91,6 +101,7 @@ export {
   deidentifyNrrd,
   deidentifySvsTiff,
   inspectBidsSidecar,
+  inspectBrainVision,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -101,6 +112,8 @@ export {
   inspectNrrd,
   inspectSvsTiff,
   isBidsSidecarJson,
+  isBrainVisionBytes,
+  isBrainVisionText,
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
@@ -113,6 +126,7 @@ export {
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
+  scanBrainVision,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -140,7 +154,8 @@ export interface BrowserDicomPreset {
     | "gifti-surface"
     | "edf-eeg"
     | "svs-pathology"
-    | "dicomdir";
+    | "dicomdir"
+    | "brainvision";
   label: string;
   description: string;
 }
@@ -211,5 +226,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "DICOMDIR Media Directory",
     description:
       "Synthetic DICOMDIR (0004,1220) Media Storage Directory with PATIENT/STUDY/SERIES/IMAGE records & ReferencedFileID pointers.",
+  },
+  {
+    id: "brainvision",
+    label: "BrainVision EEG (.vhdr / .vmrk)",
+    description:
+      "Synthetic BIDS-EEG BrainVision .vhdr header & .vmrk marker fixture with 4 EEG channels, [Comment] PHI & New Segment timestamps.",
   },
 ];

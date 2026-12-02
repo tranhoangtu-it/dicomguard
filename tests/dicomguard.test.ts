@@ -10,6 +10,7 @@ import {
   base64ToBytes,
   buildMultiDicomReport,
   buildSampleBidsSidecarJson,
+  buildSampleBrainVisionText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -23,6 +24,7 @@ import {
   buildSampleSvsBytes,
   bytesToBase64,
   deidentifyBidsSidecar,
+  deidentifyBrainVision,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomSeries,
@@ -42,6 +44,7 @@ import {
   formatDicomScanSarif,
   handleMcpRequest,
   inspectBidsSidecar,
+  inspectBrainVision,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -52,6 +55,7 @@ import {
   inspectNrrd,
   inspectSvsTiff,
   isBidsSidecarJson,
+  isBrainVisionText,
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
@@ -64,6 +68,7 @@ import {
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
+  scanBrainVision,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -306,6 +311,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_edf",
       "dicomguard_svs",
       "dicomguard_dicomdir",
+      "dicomguard_brainvision",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -544,7 +550,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.15.0");
+    expect(APP_VERSION).toBe("0.16.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -797,7 +803,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(16);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -1308,5 +1314,79 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBuf = fs.readFileSync(outDirFile);
     expect(scanDicomDir(outBuf, { profile: "basic" }).score).toBe(100);
     expect(inspectDicomDir(outBuf).referencedFileIds).toEqual(["IMG00001\\SLICE001"]);
+  });
+
+  it("inspects, scans, and de-identifies BrainVision .vhdr/.vmrk BIDS-EEG headers & markers (v0.16.0)", () => {
+    const sampleVhdr = buildSampleBrainVisionText("vhdr");
+    const sampleVmrk = buildSampleBrainVisionText("vmrk");
+    expect(isBrainVisionText(sampleVhdr)).toBe(true);
+    expect(isBrainVisionText(sampleVmrk)).toBe(true);
+
+    const inspectedVhdr = inspectBrainVision(sampleVhdr);
+    expect(inspectedVhdr.format).toBe("vhdr");
+    expect(inspectedVhdr.numberOfChannels).toBe(4);
+    expect(inspectedVhdr.channelCount).toBe(4);
+    expect(inspectedVhdr.samplingInterval).toBe(2000);
+
+    const vhdrScan = scanBrainVision(sampleVhdr, "basic");
+    expect(vhdrScan.findings.length).toBeGreaterThanOrEqual(7);
+    expect(vhdrScan.score).toBeLessThan(100);
+
+    const vhdrClean = deidentifyBrainVision(sampleVhdr, {
+      profile: "basic",
+      secret: "bv-test-key",
+    });
+    expect(vhdrClean.scoreAfter).toBe(100);
+    expect(vhdrClean.gradeAfter).toBe("A+");
+    expect(vhdrClean.channelCountPreserved).toBe(true);
+    expect(vhdrClean.outputText).not.toContain("John Doe");
+    expect(vhdrClean.outputText).not.toContain("MRN-884120");
+    expect(vhdrClean.outputText).not.toContain("1978-11-04");
+    expect(vhdrClean.outputText).not.toContain("neuro-lab@mercy-hospital.org");
+    expect(vhdrClean.outputText).toContain("DataFile=sub-anon_eeg.eeg");
+    expect(vhdrClean.outputText).toContain("Ch1=Fp1,,0.1,µV");
+
+    const vmrkBasic = deidentifyBrainVision(sampleVmrk, {
+      profile: "basic",
+      secret: "bv-test-key",
+    });
+    expect(vmrkBasic.scoreAfter).toBe(100);
+    expect(vmrkBasic.markerPositionsPreserved).toBe(true);
+    expect(vmrkBasic.outputText).toContain("Mk1=New Segment,,1,1,0,19000101000000000000");
+    expect(vmrkBasic.outputText).toContain("Mk2=Stimulus,S  1,250,1,0");
+
+    const vmrkShifted = deidentifyBrainVision(sampleVmrk, {
+      profile: "retain-dates-shifted",
+      secret: "bv-test-key",
+    });
+    expect(vmrkShifted.scoreAfter).toBe(100);
+    expect(vmrkShifted.markerPositionsPreserved).toBe(true);
+    expect(vmrkShifted.headerAfter.segmentTimestamps[0]).not.toBe("20260418093015125000");
+    expect(vmrkShifted.headerAfter.segmentTimestamps[0]).toMatch(/^\d{8}0{12}$/);
+
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 109,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_brainvision",
+        arguments: { text: sampleVhdr, profile: "basic", secret: "mcp-bv" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; channelCountPreserved: boolean };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.channelCountPreserved).toBe(true);
+
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-bv-");
+    const inBv = path.join(tmpDir, "eeg.vhdr");
+    const outBv = path.join(tmpDir, "eeg.safe.vhdr");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "brainvision", "-o", inBv]);
+    execFileSync(process.execPath, [cliPath, "brainvision", inBv, "-o", outBv]);
+    const outText = fs.readFileSync(outBv, "utf-8");
+    expect(scanBrainVision(outText, "basic").score).toBe(100);
+    expect(inspectBrainVision(outText).channelCount).toBe(4);
   });
 });
