@@ -10,11 +10,13 @@ import {
   buildMultiDicomReport,
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
+  buildSampleNifti1Bytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyNifti1,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
@@ -23,11 +25,14 @@ import {
   formatDicomScanSarif,
   handleMcpRequest,
   inspectDicom,
+  inspectNifti1,
   isDicomWebJson,
+  isNifti1Bytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
+  scanNifti1,
   sha256HexBytes,
   toDicomWebJson,
   verifyUidVault,
@@ -251,6 +256,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_burned_in_risk",
       "dicomguard_list_tags",
       "dicomguard_dicomweb",
+      "dicomguard_nifti",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -489,7 +495,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.6.0");
+    expect(APP_VERSION).toBe("0.7.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -548,5 +554,70 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("inspects, scans, and de-identifies NIfTI-1 (.nii) neuroimaging volumes keeping voxels & geometry byte-exact", () => {
+    const nii = buildSampleNifti1Bytes();
+    expect(isNifti1Bytes(nii)).toBe(true);
+
+    const inspected = inspectNifti1(nii);
+    expect(inspected.magic).toBe("n+1");
+    expect(inspected.littleEndian).toBe(true);
+    expect(inspected.dim.slice(0, 4)).toEqual([3, 4, 4, 2]);
+    expect(inspected.voxOffset).toBe(384);
+    expect(inspected.voxelBytes).toBe(64);
+    expect(inspected.hasExtensions).toBe(true);
+    expect(inspected.extensions).toHaveLength(1);
+    expect(inspected.dbName).toContain("VANCE");
+
+    const scanned = scanNifti1(nii);
+    expect(scanned.compliant).toBe(false);
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(5);
+
+    const cleaned = deidentifyNifti1(nii);
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.gradeAfter).toBe("A+");
+    expect(cleaned.voxelPayloadPreserved).toBe(true);
+    expect(cleaned.voxelSha256After).toBe(inspected.voxelSha256);
+    expect(cleaned.clearedExtensions).toBe(1);
+
+    const postInspect = inspectNifti1(cleaned.outputBytes);
+    expect(postInspect.dim).toEqual(inspected.dim);
+    expect(postInspect.pixdim).toEqual(inspected.pixdim);
+    expect(postInspect.voxOffset).toBe(384);
+    expect(postInspect.dbName).toBe("");
+    expect(postInspect.auxFile).toBe("");
+    expect(postInspect.intentName).toBe("");
+    expect(postInspect.descrip).toBe("dicomguard-clean");
+    expect(postInspect.hasExtensions).toBe(false);
+    expect(scanNifti1(cleaned.outputBytes).compliant).toBe(true);
+
+    // MCP dicomguard_nifti tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_nifti",
+        arguments: { base64: bytesToBase64(nii) },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; voxelPayloadPreserved: boolean; cleanBase64: string };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.voxelPayloadPreserved).toBe(true);
+    expect(mcpJson.cleanBase64.length).toBeGreaterThan(100);
+
+    // CLI sample --preset nifti-brain + nifti subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-nifti-");
+    const inNii = path.join(tmpDir, "brain.nii");
+    const outNii = path.join(tmpDir, "brain.safe.nii");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "nifti-brain", "-o", inNii]);
+    execFileSync(process.execPath, [cliPath, "nifti", inNii, "-o", outNii]);
+    const cleanBytes = new Uint8Array(fs.readFileSync(outNii));
+    expect(scanNifti1(cleanBytes).score).toBe(100);
+    expect(inspectNifti1(cleanBytes).voxelSha256).toBe(inspected.voxelSha256);
   });
 });

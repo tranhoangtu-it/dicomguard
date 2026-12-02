@@ -4,9 +4,10 @@ import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
+import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.6.0";
+export const MCP_SERVER_VERSION = "0.7.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -108,6 +109,27 @@ const MCP_TOOLS = [
       required: ["json"],
     },
   },
+  {
+    name: "dicomguard_nifti",
+    description:
+      "Scan or de-identify a Base64-encoded binary NIfTI-1 (.nii) neuroimaging file, clearing db_name/descrip/aux_file/intent_name & header extensions while keeping 3D/4D voxel payload SHA-256 unchanged.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .nii payload" },
+        scanOnly: { type: "boolean", description: "Audit only without mutating header fields" },
+        clearExtensions: {
+          type: "boolean",
+          description: "Zero NIfTI header extension bytes in 352..vox_offset (default: true)",
+        },
+        replacementDescrip: {
+          type: "string",
+          description: "Optional replacement marker for descrip[80] (default: dicomguard-clean)",
+        },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -176,6 +198,22 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             bytes: undefined,
             base64: bytesToBase64(res.bytes),
           };
+        } else if (toolName === "dicomguard_nifti") {
+          if (args.scanOnly) {
+            data = scanNifti1(bytes);
+          } else {
+            const res = deidentifyNifti1(bytes, {
+              clearExtensions:
+                args.clearExtensions === undefined ? true : Boolean(args.clearExtensions),
+              replacementDescrip:
+                typeof args.replacementDescrip === "string" ? args.replacementDescrip : undefined,
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
         } else {
           return {
             jsonrpc: "2.0",

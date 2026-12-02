@@ -38,10 +38,14 @@ Radiology AI teams and medical-imaging engineers preparing `.dcm` datasets hit f
 ## Quick Start
 
 ```bash
-# Generate synthetic CT, high-risk Ultrasound, or DICOM Structured Report (SR) fixtures
+# Generate synthetic CT, high-risk Ultrasound, DICOM Structured Report (SR), or Brain MRI NIfTI-1 (.nii) fixtures
 npx dicomguard sample --preset ct-chest -o sample-ct.dcm
 npx dicomguard sample --preset ultrasound-burned -o sample-us.dcm
 npx dicomguard sample --preset sr-report -o sample-sr.dcm
+npx dicomguard sample --preset nifti-brain -o brain.nii
+
+# Audit or de-identify NIfTI-1 (.nii) neuroimaging volumes (zeroes db_name/descrip/aux_file/intent_name & extensions while keeping 3D/4D voxels SHA-256 identical)
+npx dicomguard nifti brain.nii -o brain.safe.nii
 
 # Inspect binary headers, private tags, burned-in risk, and PixelData SHA-256
 npx dicomguard inspect sample-ct.dcm
@@ -69,7 +73,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 6 offline DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`) via stdio JSON-RPC 2.0:
+Expose all 7 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`) via stdio JSON-RPC 2.0:
 
 ```json
 {

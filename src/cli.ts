@@ -7,17 +7,21 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
   buildSampleDicomBytes,
+  buildSampleNifti1Bytes,
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyNifti1,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
   formatDicomScanJunit,
   formatDicomScanMarkdown,
   formatDicomScanSarif,
   inspectDicom,
+  inspectNifti1,
   scanDicom,
   scanDicomWebJson,
+  scanNifti1,
 } from "./index.js";
 import { startMcpServer } from "./mcp-server.js";
 import type { DicomFileScanResult, DicomProfile, Severity, UidVaultData } from "./types.js";
@@ -39,14 +43,15 @@ Usage:
   dicomguard clean <file.dcm>           Anonymize binary DICOM per NEMA PS3.15 (PixelData preserved byte-for-byte)
   dicomguard clean-dir <in-dir>         Batch-anonymize multi-slice DICOM studies sharing one signed UidVault
   dicomguard dicomweb <file.json>       Audit or de-identify DICOMweb PS3.18 JSON / QIDO-RS payloads
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US test file
+  dicomguard nifti <file.nii>           Audit or de-identify NIfTI-1 (.nii) brain MRI headers (voxels preserved)
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR or NIfTI-1 fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
-  --profile <basic|retain-dates-shifted|retain-device>  NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report>       Sample preset for 'sample' command
+  --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
+  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -170,6 +175,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "clean",
     "clean-dir",
     "dicomweb",
+    "nifti",
     "sample",
     "tags",
     "guard",
@@ -230,6 +236,15 @@ function main(): void {
 
   if (command === "sample") {
     const rawPreset = String(flags.preset ?? "ct-chest");
+    if (rawPreset === "nifti-brain") {
+      const bytes = buildSampleNifti1Bytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample-nifti-brain.nii";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(`Generated ${bytes.length} bytes NIfTI-1 brain MRI sample -> ${resolved}`);
+      return;
+    }
     const preset: "ct-chest" | "ultrasound-burned" | "sr-report" =
       rawPreset === "ultrasound-burned" || rawPreset === "sr-report" ? rawPreset : "ct-chest";
     const bytes = buildSampleDicomBytes(preset);
@@ -417,6 +432,53 @@ function main(): void {
     } else {
       console.log(
         `dicomguard dicomweb: datasets=${res.datasetCount}, score=${res.scoreBefore}->${res.scoreAfter}, modified=${res.modifiedTags}, removed=${res.removedTags}, remappedUIDs=${res.remappedUids} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "nifti") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard nifti <file.nii> [--scan-only] [-o <out.nii>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanNifti1(bytes);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyNifti1(bytes);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.nii$/i, "")}.safe.nii`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectNifti1(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard nifti: score=${res.scoreBefore}->${res.scoreAfter}, clearedExtensions=${res.clearedExtensions}, voxelPayloadPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
       );
     }
     return;

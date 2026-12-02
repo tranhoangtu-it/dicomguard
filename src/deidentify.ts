@@ -82,7 +82,7 @@ function computeGrade(score: number): DicomFileScanResult["grade"] {
   return "F";
 }
 
-export function computeScanScore(findings: DicomPhiFinding[]): {
+export function computeScanScore(findings: ReadonlyArray<{ severity: Severity }>): {
   score: number;
   grade: DicomFileScanResult["grade"];
 } {
