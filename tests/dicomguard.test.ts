@@ -19,6 +19,7 @@ import {
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
+  buildSampleSvsBytes,
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyDicom,
@@ -30,6 +31,7 @@ import {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifySvsTiff,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
@@ -45,6 +47,7 @@ import {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectSvsTiff,
   isBidsSidecarJson,
   isDicomWebJson,
   isEdfBytes,
@@ -53,6 +56,7 @@ import {
   isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
+  isSvsTiffBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
@@ -64,6 +68,7 @@ import {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanSvsTiff,
   sha256HexBytes,
   toDicomWebJson,
   verifyUidVault,
@@ -294,6 +299,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_mgh",
       "dicomguard_gifti",
       "dicomguard_edf",
+      "dicomguard_svs",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -532,7 +538,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.13.0");
+    expect(APP_VERSION).toBe("0.14.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -782,15 +788,16 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP dicomguard_mhd tool (total 13 tools including dicomguard_edf)
+    // MCP dicomguard_mhd tool (total 14 tools including dicomguard_edf & dicomguard_svs)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(13);
+    expect(tools).toHaveLength(14);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_gifti")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_edf")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_svs")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1147,5 +1154,86 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBuf = fs.readFileSync(outEdf);
     expect(scanEdf(outBuf, "basic").score).toBe(100);
     expect(inspectEdf(outBuf).signalSha256).toBe(inspected.signalSha256);
+  });
+
+  it("inspects, scans, and de-identifies Digital Pathology Aperio SVS / TIFF binaries preserving pixels bit-for-bit (v0.14.0)", () => {
+    const sample = buildSampleSvsBytes();
+    expect(isSvsTiffBytes(sample)).toBe(true);
+    expect(isSvsTiffBytes(new Uint8Array([1, 2, 3, 4]))).toBe(false);
+
+    const inspected = inspectSvsTiff(sample);
+    expect(inspected.variant).toBe("Aperio SVS");
+    expect(inspected.endianness).toBe("LE");
+    expect(inspected.width).toBe(40960);
+    expect(inspected.height).toBe(30720);
+    expect(inspected.artist).toContain("Tran Hoang Tu");
+    expect(inspected.hasExifIfd).toBe(true);
+    expect(inspected.hasGpsIfd).toBe(true);
+    expect(inspected.hasAssociatedLabelOrMacro).toBe(true);
+
+    const scanned = scanSvsTiff(sample, "basic");
+    expect(scanned.compliant).toBe(false);
+    expect(scanned.score).toBeLessThan(100);
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(8);
+
+    // Basic profile clears ASCII PHI, Aperio slide/user tags, EXIF/GPS pointers & preserves pixel SHA-256
+    const basicRes = deidentifySvsTiff(sample, { profile: "basic", secret: "svs-key" });
+    expect(basicRes.scoreAfter).toBe(100);
+    expect(basicRes.gradeAfter).toBe("A+");
+    expect(basicRes.pixelPayloadPreserved).toBe(true);
+    expect(basicRes.pixelSha256After).toBe(inspected.pixelSha256);
+    const basicHdr = inspectSvsTiff(basicRes.outputBytes);
+    expect(basicHdr.artist).toBe("ANONYMOUS");
+    expect(basicHdr.documentName).toBe("ANONYMOUS");
+    expect(basicHdr.hostComputer).toBe("ANONYMOUS");
+    expect(basicHdr.dateTime).toBe("1900:01:01 00:00:00");
+    expect(basicHdr.hasExifIfd).toBe(false);
+    expect(basicHdr.hasGpsIfd).toBe(false);
+    expect(basicHdr.imageDescription).toContain("AppMag = 40");
+    expect(basicHdr.imageDescription).not.toContain("PathLab_Dr_Tran");
+
+    // Date-shifted profile shifts DateTime and Aperio Date consistently while anonymizing staff
+    const shiftedRes = deidentifySvsTiff(sample, {
+      profile: "retain-dates-shifted",
+      secret: "svs-key",
+    });
+    expect(shiftedRes.scoreAfter).toBe(100);
+    expect(shiftedRes.pixelPayloadPreserved).toBe(true);
+    const shiftedHdr = inspectSvsTiff(shiftedRes.outputBytes);
+    expect(shiftedHdr.dateTime).not.toBe("2026:04:10 14:22:10");
+    expect(shiftedHdr.artist).toBe("ANONYMOUS");
+
+    // Retain-device profile keeps Leica/Aperio scanner metadata
+    const devRes = deidentifySvsTiff(sample, { profile: "retain-device" });
+    expect(devRes.scoreAfter).toBe(100);
+    expect(inspectSvsTiff(devRes.outputBytes).make).toBe("Leica Biosystems");
+
+    // MCP dicomguard_svs tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 107,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_svs",
+        arguments: { base64: bytesToBase64(sample), profile: "basic", secret: "mcp-svs" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; pixelPayloadPreserved: boolean; pixelSha256After: string };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.pixelPayloadPreserved).toBe(true);
+    expect(mcpJson.pixelSha256After).toBe(inspected.pixelSha256);
+
+    // CLI sample --preset svs-pathology + svs subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-svs-");
+    const inSvs = path.join(tmpDir, "biopsy.svs");
+    const outSvs = path.join(tmpDir, "biopsy.safe.svs");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "svs-pathology", "-o", inSvs]);
+    execFileSync(process.execPath, [cliPath, "svs", inSvs, "-o", outSvs]);
+    const outSvsBuf = fs.readFileSync(outSvs);
+    expect(scanSvsTiff(outSvsBuf, "basic").score).toBe(100);
+    expect(inspectSvsTiff(outSvsBuf).pixelSha256).toBe(inspected.pixelSha256);
   });
 });

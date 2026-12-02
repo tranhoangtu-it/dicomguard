@@ -49,6 +49,10 @@ npx dicomguard sample --preset mgh-freesurfer -o brain.mgh
 npx dicomguard sample --preset bids-sidecar -o sub-01_T1w.json
 npx dicomguard sample --preset gifti-surface -o lh.pial.gii
 npx dicomguard sample --preset edf-eeg -o sleep-study.edf
+npx dicomguard sample --preset svs-pathology -o biopsy-slide.svs
+
+# Audit or de-identify Digital Pathology Aperio SVS / OME-TIFF whole-slide images preserving tile/strip pixels bit-for-bit
+npx dicomguard svs biopsy-slide.svs --profile retain-dates-shifted --secret "$UID_KEY" -o biopsy-slide.safe.svs
 
 # Audit or de-identify EDF/EDF+/BDF (.edf/.bdf) clinical EEG/PSG waveforms preserving channels & signal records bit-for-bit
 npx dicomguard edf sleep-study.edf --profile retain-dates-shifted --secret "$UID_KEY" -o sleep-study.safe.edf
@@ -97,7 +101,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 13 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`) via stdio JSON-RPC 2.0:
+Expose all 14 offline neuroimaging, pathology & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`) via stdio JSON-RPC 2.0:
 
 ```json
 {

@@ -14,6 +14,7 @@ import {
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleSvsBytes,
   deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomSeries,
@@ -24,6 +25,7 @@ import {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifySvsTiff,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
   formatDicomScanJunit,
@@ -37,6 +39,7 @@ import {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectSvsTiff,
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
@@ -46,6 +49,7 @@ import {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanSvsTiff,
 } from "./index.js";
 import { startMcpServer } from "./mcp-server.js";
 import type { DicomFileScanResult, DicomProfile, Severity, UidVaultData } from "./types.js";
@@ -74,14 +78,15 @@ Usage:
   dicomguard bids <file.json>           Audit or de-identify BIDS neuroimaging JSON sidecar (dcm2niix)
   dicomguard gifti <file.gii>           Audit or de-identify GIfTI (.gii) cortical surface XML metadata
   dicomguard edf <file.edf>             Audit or de-identify EDF/EDF+/BDF (.edf/.bdf) clinical EEG/PSG waveforms
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, GIfTI, or EDF+ fixture
+  dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|gifti-surface|edf-eeg> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -212,6 +217,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "bids",
     "gifti",
     "edf",
+    "svs",
     "sample",
     "tags",
     "guard",
@@ -331,6 +337,17 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes EDF+ clinical EEG sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "svs-pathology") {
+      const bytes = buildSampleSvsBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample-pathology.svs";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes Aperio SVS whole-slide pathology sample -> ${resolved}`,
+      );
       return;
     }
     const preset: "ct-chest" | "ultrasound-burned" | "sr-report" =
@@ -878,6 +895,53 @@ function main(): void {
     } else {
       console.log(
         `dicomguard edf: format=${res.format}, score=${res.scoreBefore}->${res.scoreAfter}, signalPayloadPreserved=${res.signalPayloadPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "svs") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard svs <file.svs> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [-o <out.svs>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawBytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanSvsTiff(rawBytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifySvsTiff(rawBytes, { profile, secret });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.(svs|ome\.tiff?|tiff?)$/i, "")}.safe.svs`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectSvsTiff(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard svs: variant=${res.variant}, score=${res.scoreBefore}->${res.scoreAfter}, pixelPayloadPreserved=${res.pixelPayloadPreserved} -> ${outPath}`,
       );
     }
     return;

@@ -11,6 +11,7 @@ import {
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
+  buildSampleSvsBytes,
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyDicom,
@@ -21,6 +22,7 @@ import {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifySvsTiff,
   inspectBidsSidecar,
   inspectDicom,
   inspectEdf,
@@ -29,6 +31,7 @@ import {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectSvsTiff,
   isBidsSidecarJson,
   isDicomWebJson,
   isEdfBytes,
@@ -37,6 +40,7 @@ import {
   isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
+  isSvsTiffBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
@@ -48,6 +52,7 @@ import {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanSvsTiff,
   serializeSequenceItems,
   toDicomWebJson,
   verifyUidVault,
@@ -66,6 +71,7 @@ export {
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
+  buildSampleSvsBytes,
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyDicom,
@@ -76,6 +82,7 @@ export {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifySvsTiff,
   inspectBidsSidecar,
   inspectDicom,
   inspectEdf,
@@ -84,6 +91,7 @@ export {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectSvsTiff,
   isBidsSidecarJson,
   isDicomWebJson,
   isEdfBytes,
@@ -92,6 +100,7 @@ export {
   isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
+  isSvsTiffBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
@@ -103,6 +112,7 @@ export {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanSvsTiff,
   serializeSequenceItems,
   toDicomWebJson,
   verifyUidVault,
@@ -118,7 +128,8 @@ export interface BrowserDicomPreset {
     | "mha-elastix"
     | "mgh-freesurfer"
     | "gifti-surface"
-    | "edf-eeg";
+    | "edf-eeg"
+    | "svs-pathology";
   label: string;
   description: string;
 }
@@ -177,5 +188,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Clinical EEG / PSG EDF+ (.edf)",
     description:
       "Synthetic 2-channel EDF+C clinical EEG/ECG binary with unmasked patient/recording ASCII headers & INT16 waveform records.",
+  },
+  {
+    id: "svs-pathology",
+    label: "Aperio SVS Pathology Slide (.svs)",
+    description:
+      "Synthetic Aperio SVS whole-slide TIFF with specimen ID, pathologist Artist, GPS/EXIF pointers & bit-exact pixel strip payload.",
   },
 ];

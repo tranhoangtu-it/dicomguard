@@ -11,9 +11,10 @@ import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
+import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.13.0";
+export const MCP_SERVER_VERSION = "0.14.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -229,6 +230,21 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_svs",
+    description:
+      "Scan or de-identify a Base64-encoded Digital Pathology Aperio SVS / OME-TIFF whole-slide image in-place while preserving tiled/stripped pixel records bit-for-bit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .svs or .tif payload" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic date shifts" },
+        scanOnly: { type: "boolean", description: "Audit only without modifying TIFF/SVS bytes" },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -379,6 +395,21 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             data = scanEdf(bytes, profile);
           } else {
             const res = deidentifyEdf(bytes, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
+        } else if (toolName === "dicomguard_svs") {
+          const profile = (args.profile as DicomProfile) ?? "basic";
+          if (args.scanOnly) {
+            data = scanSvsTiff(bytes, profile);
+          } else {
+            const res = deidentifySvsTiff(bytes, {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
             });
