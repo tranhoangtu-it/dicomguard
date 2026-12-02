@@ -11,12 +11,14 @@ import {
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
   buildSampleNifti1Bytes,
+  buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
   deidentifyNifti1,
+  deidentifyNrrd,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
@@ -26,13 +28,16 @@ import {
   handleMcpRequest,
   inspectDicom,
   inspectNifti1,
+  inspectNrrd,
   isDicomWebJson,
   isNifti1Bytes,
+  isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
   scanNifti1,
+  scanNrrd,
   sha256HexBytes,
   toDicomWebJson,
   verifyUidVault,
@@ -257,6 +262,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_list_tags",
       "dicomguard_dicomweb",
       "dicomguard_nifti",
+      "dicomguard_nrrd",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -495,7 +501,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.7.0");
+    expect(APP_VERSION).toBe("0.8.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -619,5 +625,86 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const cleanBytes = new Uint8Array(fs.readFileSync(outNii));
     expect(scanNifti1(cleanBytes).score).toBe(100);
     expect(inspectNifti1(cleanBytes).voxelSha256).toBe(inspected.voxelSha256);
+  });
+
+  it("inspects, scans, and de-identifies NRRD (.nrrd) 3D Slicer volumes preserving geometry, UID vault & binary voxels", () => {
+    const nrrd = buildSampleNrrdBytes();
+    expect(isNrrdBytes(nrrd)).toBe(true);
+
+    const inspected = inspectNrrd(nrrd);
+    expect(inspected.magic).toBe("NRRD0004");
+    expect(inspected.dimension).toBe(3);
+    expect(inspected.sizes).toEqual([4, 4, 2]);
+    expect(inspected.voxelByteLength).toBe(64);
+    expect(inspected.comments).toHaveLength(1);
+    expect(inspected.keyValues["DICOM.PatientName"]).toBe("Vance^Eleanor");
+    expect(inspected.keyValues.Segment0_Name).toBe("TumorCore");
+
+    const scanned = scanNrrd(nrrd, "basic");
+    expect(scanned.compliant).toBe(false);
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(8);
+
+    const shifted = deidentifyNrrd(nrrd, {
+      profile: "retain-dates-shifted",
+      secret: "nrrd-secret-key",
+    });
+    expect(shifted.scoreAfter).toBe(100);
+    expect(shifted.gradeAfter).toBe("A+");
+    expect(shifted.remappedUids).toBe(2);
+    expect(shifted.clearedComments).toBe(1);
+    expect(shifted.voxelPayloadPreserved).toBe(true);
+    expect(shifted.voxelSha256After).toBe(inspected.voxelSha256);
+    expect(verifyUidVault(shifted.vault, "nrrd-secret-key")).toBe(true);
+
+    const postInspect = inspectNrrd(shifted.outputBytes);
+    expect(postInspect.dimension).toBe(3);
+    expect(postInspect.sizes).toEqual([4, 4, 2]);
+    expect(postInspect.spaceDirections).toBe(inspected.spaceDirections);
+    expect(postInspect.spaceOrigin).toBe(inspected.spaceOrigin);
+    expect(postInspect.comments).toHaveLength(0);
+    expect(postInspect.keyValues.Segment0_Name).toBe("TumorCore");
+    expect(postInspect.keyValues.modality).toBe("MR");
+    expect(postInspect.keyValues["DICOM.PatientName"]).toBe("ANONYMOUS");
+    expect(postInspect.keyValues["DICOM.PatientBirthDate"]).toBe("19000101");
+    expect(postInspect.keyValues["DICOM.StudyDate"]).not.toBe("20260514");
+    expect(postInspect.keyValues["DICOM.StudyInstanceUID"]).toMatch(/^2\.25\.\d+$/);
+
+    // MCP dicomguard_nrrd tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 100,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_nrrd",
+        arguments: { base64: bytesToBase64(nrrd), profile: "basic", secret: "mcp-nrrd" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; voxelPayloadPreserved: boolean; remappedUids: number };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.voxelPayloadPreserved).toBe(true);
+    expect(mcpJson.remappedUids).toBe(2);
+
+    // CLI sample --preset nrrd-slicer + nrrd subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-nrrd-");
+    const inNrrd = path.join(tmpDir, "volume.nrrd");
+    const outNrrd = path.join(tmpDir, "volume.safe.nrrd");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "nrrd-slicer", "-o", inNrrd]);
+    execFileSync(process.execPath, [
+      cliPath,
+      "nrrd",
+      inNrrd,
+      "--profile",
+      "basic",
+      "--secret",
+      "cli-nrrd",
+      "-o",
+      outNrrd,
+    ]);
+    const cleanBytes = new Uint8Array(fs.readFileSync(outNrrd));
+    expect(scanNrrd(cleanBytes, "basic").score).toBe(100);
+    expect(inspectNrrd(cleanBytes).voxelSha256).toBe(inspected.voxelSha256);
   });
 });

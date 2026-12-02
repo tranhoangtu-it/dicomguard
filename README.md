@@ -43,9 +43,13 @@ npx dicomguard sample --preset ct-chest -o sample-ct.dcm
 npx dicomguard sample --preset ultrasound-burned -o sample-us.dcm
 npx dicomguard sample --preset sr-report -o sample-sr.dcm
 npx dicomguard sample --preset nifti-brain -o brain.nii
+npx dicomguard sample --preset nrrd-slicer -o volume.nrrd
 
 # Audit or de-identify NIfTI-1 (.nii) neuroimaging volumes (zeroes db_name/descrip/aux_file/intent_name & extensions while keeping 3D/4D voxels SHA-256 identical)
 npx dicomguard nifti brain.nii -o brain.safe.nii
+
+# Audit or de-identify NRRD (.nrrd/.nhdr) 3D Slicer volumes (strips # comments, remaps UIDs to 2.25.*, keeps spatial geometry & binary voxels SHA-256 identical)
+npx dicomguard nrrd volume.nrrd --profile retain-dates-shifted --secret "$UID_KEY" -o volume.safe.nrrd
 
 # Inspect binary headers, private tags, burned-in risk, and PixelData SHA-256
 npx dicomguard inspect sample-ct.dcm
@@ -73,7 +77,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 7 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`) via stdio JSON-RPC 2.0:
+Expose all 8 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`) via stdio JSON-RPC 2.0:
 
 ```json
 {

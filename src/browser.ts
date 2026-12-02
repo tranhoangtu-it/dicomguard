@@ -4,20 +4,25 @@ import {
   assessBurnedInRisk,
   buildSampleDicomBytes,
   buildSampleNifti1Bytes,
+  buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomWebJson,
   deidentifyNifti1,
+  deidentifyNrrd,
   inspectDicom,
   inspectNifti1,
+  inspectNrrd,
   isDicomWebJson,
   isNifti1Bytes,
+  isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
   scanNifti1,
+  scanNrrd,
   serializeSequenceItems,
   toDicomWebJson,
   verifyUidVault,
@@ -29,27 +34,32 @@ export {
   assessBurnedInRisk,
   buildSampleDicomBytes,
   buildSampleNifti1Bytes,
+  buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomWebJson,
   deidentifyNifti1,
+  deidentifyNrrd,
   inspectDicom,
   inspectNifti1,
+  inspectNrrd,
   isDicomWebJson,
   isNifti1Bytes,
+  isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
   scanNifti1,
+  scanNrrd,
   serializeSequenceItems,
   toDicomWebJson,
   verifyUidVault,
 };
 
 export interface BrowserDicomPreset {
-  id: "ct-chest" | "ultrasound-burned" | "sr-report" | "nifti-brain";
+  id: "ct-chest" | "ultrasound-burned" | "sr-report" | "nifti-brain" | "nrrd-slicer";
   label: string;
   description: string;
 }
@@ -78,5 +88,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Brain MRI NIfTI-1 (.nii)",
     description:
       "Synthetic 3D brain MRI NIfTI-1 binary with descrip/db_name/extension PHI & INT16 voxel payload.",
+  },
+  {
+    id: "nrrd-slicer",
+    label: "3D Slicer Volume (.nrrd)",
+    description:
+      "Synthetic NRRD0004 volume with # comment, DICOM.Patient*/UIDs, TumorCore label & INT16 voxels.",
   },
 ];
