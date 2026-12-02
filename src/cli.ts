@@ -6,10 +6,12 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
+  buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
   buildSampleMetaImageBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
@@ -21,10 +23,12 @@ import {
   formatDicomScanJunit,
   formatDicomScanMarkdown,
   formatDicomScanSarif,
+  inspectBidsSidecar,
   inspectDicom,
   inspectMetaImage,
   inspectNifti1,
   inspectNrrd,
+  scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
   scanMetaImage,
@@ -54,14 +58,15 @@ Usage:
   dicomguard nifti <file.nii>           Audit or de-identify NIfTI-1 (.nii) brain MRI headers (voxels preserved)
   dicomguard nrrd <file.nrrd>           Audit or de-identify NRRD (.nrrd/.nhdr) 3D Slicer volume headers
   dicomguard mhd <file.mhd|file.mha>    Audit or de-identify ITK / Elastix MetaImage volume headers
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, or MetaImage fixture
+  dicomguard bids <file.json>           Audit or de-identify BIDS neuroimaging JSON sidecar (dcm2niix)
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, or BIDS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|bids-sidecar> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -188,6 +193,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "nifti",
     "nrrd",
     "mhd",
+    "bids",
     "sample",
     "tags",
     "guard",
@@ -273,6 +279,14 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes MetaImage volume sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "bids-sidecar") {
+      const jsonText = buildSampleBidsSidecarJson();
+      const outFile = outputPath ?? positionals[0] ?? "sample-bids-T1w.json";
+      const resolved = path.resolve(outFile);
+      writeTextOut(resolved, `${jsonText}\n`);
+      console.log(`Generated ${jsonText.length} chars BIDS sidecar JSON sample -> ${resolved}`);
       return;
     }
     const preset: "ct-chest" | "ultrasound-burned" | "sr-report" =
@@ -617,6 +631,60 @@ function main(): void {
     } else {
       console.log(
         `dicomguard mhd: score=${res.scoreBefore}->${res.scoreAfter}, remappedUIDs=${res.remappedUids}, voxelPayloadPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "bids") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard bids <file.json> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--vault <vault.json>] [--vault-out <vault.json>] [-o <out.json>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawJson = fs.readFileSync(abs, "utf-8");
+
+    if (flags["scan-only"]) {
+      const scanRes = scanBidsSidecar(rawJson, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const seedVault =
+      typeof flags.vault === "string"
+        ? (JSON.parse(fs.readFileSync(path.resolve(flags.vault), "utf-8")) as UidVaultData)
+        : undefined;
+    const res = deidentifyBidsSidecar(rawJson, { profile, secret, vault: seedVault });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.json$/i, "")}.safe.json`;
+    writeTextOut(outPath, `${res.output}\n`);
+    if (typeof flags["vault-out"] === "string") {
+      writeTextOut(flags["vault-out"], `${JSON.stringify(res.vault, null, 2)}\n`);
+    }
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            data: undefined,
+            output: undefined,
+            outputPath: outPath,
+            header: inspectBidsSidecar(res.output),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard bids: modality=${res.modality}, score=${res.scoreBefore}->${res.scoreAfter}, removedKeys=${res.removedKeys}, remappedUIDs=${res.remappedUids} -> ${outPath}`,
       );
     }
     return;

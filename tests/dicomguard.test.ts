@@ -8,6 +8,7 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
+  buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
   buildSampleMetaImageBytes,
@@ -15,6 +16,7 @@ import {
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
+  deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
@@ -28,16 +30,19 @@ import {
   formatDicomScanMarkdown,
   formatDicomScanSarif,
   handleMcpRequest,
+  inspectBidsSidecar,
   inspectDicom,
   inspectMetaImage,
   inspectNifti1,
   inspectNrrd,
+  isBidsSidecarJson,
   isDicomWebJson,
   isMetaImageBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
+  scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
   scanMetaImage,
@@ -269,6 +274,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_nifti",
       "dicomguard_nrrd",
       "dicomguard_mhd",
+      "dicomguard_bids",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -507,7 +513,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.9.0");
+    expect(APP_VERSION).toBe("0.10.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -757,11 +763,12 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP dicomguard_mhd tool (total 9 tools)
+    // MCP dicomguard_mhd tool (total 10 tools)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(9);
+    expect(tools).toHaveLength(10);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -799,5 +806,90 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const cleanBytes = new Uint8Array(fs.readFileSync(outMha));
     expect(scanMetaImage(cleanBytes, "basic").score).toBe(100);
     expect(inspectMetaImage(cleanBytes).voxelSha256).toBe(inspected.voxelSha256);
+  });
+
+  it("inspects, scans, and de-identifies BIDS neuroimaging JSON sidecars preserving physics & MCP/CLI wiring", () => {
+    const sample = buildSampleBidsSidecarJson();
+    expect(isBidsSidecarJson(sample)).toBe(true);
+    expect(isBidsSidecarJson('{"00100010":{"vr":"PN","Value":[{"Alphabetic":"A"}]}}')).toBe(false);
+
+    const before = scanBidsSidecar(sample, "basic");
+    expect(before.compliant).toBe(false);
+    expect(before.findings.length).toBeGreaterThanOrEqual(10);
+
+    const shifted = deidentifyBidsSidecar(sample, {
+      profile: "retain-dates-shifted",
+      secret: "bids-secret-key",
+    });
+    expect(shifted.scoreAfter).toBe(100);
+    expect(shifted.remappedUids).toBe(2);
+    expect(verifyUidVault(shifted.vault, "bids-secret-key")).toBe(true);
+
+    const post = inspectBidsSidecar(shifted.output);
+    expect(post.modality).toBe("MR");
+    expect(post.repetitionTime).toBe(2.3);
+    expect(post.echoTime).toBe(0.00298);
+    expect(post.fieldStrength).toBe(3);
+    expect(post.patientIdentityRemoved).toBe(true);
+    expect(post.data.FlipAngle).toBe(9);
+    expect(post.data.SliceTiming).toEqual([0, 0.45, 0.1, 0.55]);
+    expect(post.data.PatientName).toBe("ANONYMOUS");
+    expect(post.data.PatientID).toBe("ANON");
+    expect(post.data.PatientBirthDate).toBe("1900-01-01");
+    expect(post.data.InstitutionName).toBeUndefined();
+    expect(post.data.StudyDate).not.toBe("2026-05-14");
+    expect(post.data.AcquisitionDateTime).not.toBe("2026-05-14T09:30:12.000000");
+    expect(String(post.data.SeriesDescription)).not.toContain("123-45-6789");
+    expect(String(post.data.SeriesDescription)).not.toContain("Eleanor");
+    expect(String(post.data.StudyInstanceUID)).toMatch(/^2\.25\.\d+$/);
+    expect(scanBidsSidecar(shifted.output, "retain-dates-shifted").score).toBe(100);
+
+    // Basic & retain-device profiles
+    const retained = deidentifyBidsSidecar(sample, {
+      profile: "retain-device",
+      secret: "bids-dev",
+    });
+    expect(retained.scoreAfter).toBe(100);
+    expect(retained.data.DeviceSerialNumber).toBe("SN-44891");
+    expect(retained.data.StationName).toBe("MR3T-PRISMA-1");
+    expect(retained.data.StudyDate).toBeUndefined();
+
+    // MCP dicomguard_bids tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 103,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_bids",
+        arguments: { json: sample, profile: "basic", secret: "mcp-bids" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; remappedUids: number; modality: string };
+    expect(mcpJson.modality).toBe("MR");
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.remappedUids).toBe(2);
+
+    // CLI sample --preset bids-sidecar + bids subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-bids-");
+    const inJson = path.join(tmpDir, "sub-01_T1w.json");
+    const outJson = path.join(tmpDir, "sub-01_T1w.safe.json");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "bids-sidecar", "-o", inJson]);
+    execFileSync(process.execPath, [
+      cliPath,
+      "bids",
+      inJson,
+      "--profile",
+      "basic",
+      "--secret",
+      "cli-bids",
+      "-o",
+      outJson,
+    ]);
+    const cleanText = fs.readFileSync(outJson, "utf-8");
+    expect(scanBidsSidecar(cleanText, "basic").score).toBe(100);
+    expect(cleanText).toContain('"RepetitionTime": 2.3');
   });
 });

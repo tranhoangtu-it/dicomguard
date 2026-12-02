@@ -1,3 +1,4 @@
+import { deidentifyBidsSidecar, scanBidsSidecar } from "./bids.js";
 import { assessBurnedInRisk } from "./burned-in.js";
 import { base64ToBytes, bytesToBase64 } from "./crypto-lite.js";
 import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
@@ -9,7 +10,7 @@ import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.9.0";
+export const MCP_SERVER_VERSION = "0.10.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -162,6 +163,21 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_bids",
+    description:
+      "Scan or de-identify a neuroimaging BIDS JSON sidecar (dcm2niix) per NEMA PS3.15, preserving MRI/CT acquisition physics (TR, TE, FlipAngle, MagneticFieldStrength, SliceTiming) while scrubbing PatientName/ID/DOB, institution/physician metadata, and remapping UIDs to 2.25.*.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        json: { type: "string", description: "BIDS JSON sidecar string" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic 2.25.* UIDs" },
+        scanOnly: { type: "boolean", description: "Audit only without mutating sidecar JSON" },
+      },
+      required: ["json"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -206,6 +222,15 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
               keepPrivate,
+            });
+      } else if (toolName === "dicomguard_bids") {
+        const rawJson = String(args.json ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        data = args.scanOnly
+          ? scanBidsSidecar(rawJson, profile)
+          : deidentifyBidsSidecar(rawJson, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
             });
       } else {
         const b64 = String(args.base64 ?? "");

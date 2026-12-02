@@ -45,6 +45,7 @@ npx dicomguard sample --preset sr-report -o sample-sr.dcm
 npx dicomguard sample --preset nifti-brain -o brain.nii
 npx dicomguard sample --preset nrrd-slicer -o volume.nrrd
 npx dicomguard sample --preset mha-elastix -o volume.mha
+npx dicomguard sample --preset bids-sidecar -o sub-01_T1w.json
 
 # Audit or de-identify NIfTI-1 (.nii) neuroimaging volumes (zeroes db_name/descrip/aux_file/intent_name & extensions while keeping 3D/4D voxels SHA-256 identical)
 npx dicomguard nifti brain.nii -o brain.safe.nii
@@ -54,6 +55,9 @@ npx dicomguard nrrd volume.nrrd --profile retain-dates-shifted --secret "$UID_KE
 
 # Audit or de-identify ITK / SimpleITK / Elastix MetaImage (.mhd/.mha) volumes preserving TransformMatrix, Offset, ElementSpacing & binary voxels SHA-256 identical
 npx dicomguard mhd volume.mha --profile retain-dates-shifted --secret "$UID_KEY" -o volume.safe.mha
+
+# Audit or de-identify neuroimaging BIDS JSON sidecars (dcm2niix) preserving MRI physics (TR, TE, FlipAngle, SliceTiming) while scrubbing leaked PHI
+npx dicomguard bids sub-01_T1w.json --profile retain-dates-shifted --secret "$UID_KEY" -o sub-01_T1w.safe.json
 
 # Inspect binary headers, private tags, burned-in risk, and PixelData SHA-256
 npx dicomguard inspect sample-ct.dcm
@@ -81,7 +85,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 9 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`) via stdio JSON-RPC 2.0:
+Expose all 10 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`) via stdio JSON-RPC 2.0:
 
 ```json
 {
