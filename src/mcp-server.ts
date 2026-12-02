@@ -4,11 +4,12 @@ import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
+import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.8.0";
+export const MCP_SERVER_VERSION = "0.9.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -146,6 +147,21 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_mhd",
+    description:
+      "Scan or de-identify a Base64-encoded ITK / SimpleITK / Elastix MetaImage (.mhd/.mha) volume, stripping # comments, scrubbing patient/facility keys & UIDs to 2.25.* while preserving TransformMatrix/Offset/ElementSpacing and binary voxels SHA-256 identical.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded .mhd/.mha payload" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic 2.25.* UIDs" },
+        scanOnly: { type: "boolean", description: "Audit only without mutating header metadata" },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -235,6 +251,20 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             data = scanNrrd(bytes, (args.profile as DicomProfile) ?? "basic");
           } else {
             const res = deidentifyNrrd(bytes, {
+              profile: (args.profile as DicomProfile) ?? "basic",
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
+        } else if (toolName === "dicomguard_mhd") {
+          if (args.scanOnly) {
+            data = scanMetaImage(bytes, (args.profile as DicomProfile) ?? "basic");
+          } else {
+            const res = deidentifyMetaImage(bytes, {
               profile: (args.profile as DicomProfile) ?? "basic",
               secret: typeof args.secret === "string" ? args.secret : undefined,
             });

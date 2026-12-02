@@ -10,6 +10,7 @@ import {
   buildMultiDicomReport,
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
+  buildSampleMetaImageBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
@@ -17,6 +18,7 @@ import {
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyMetaImage,
   deidentifyNifti1,
   deidentifyNrrd,
   deriveDicomUid,
@@ -27,15 +29,18 @@ import {
   formatDicomScanSarif,
   handleMcpRequest,
   inspectDicom,
+  inspectMetaImage,
   inspectNifti1,
   inspectNrrd,
   isDicomWebJson,
+  isMetaImageBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
+  scanMetaImage,
   scanNifti1,
   scanNrrd,
   sha256HexBytes,
@@ -263,6 +268,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_dicomweb",
       "dicomguard_nifti",
       "dicomguard_nrrd",
+      "dicomguard_mhd",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -501,7 +507,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.8.0");
+    expect(APP_VERSION).toBe("0.9.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -706,5 +712,92 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const cleanBytes = new Uint8Array(fs.readFileSync(outNrrd));
     expect(scanNrrd(cleanBytes, "basic").score).toBe(100);
     expect(inspectNrrd(cleanBytes).voxelSha256).toBe(inspected.voxelSha256);
+  });
+
+  it("inspects, scans, and de-identifies ITK MetaImage (.mha/.mhd) volumes preserving TransformMatrix, Offset & binary voxels", () => {
+    const mha = buildSampleMetaImageBytes();
+    expect(isMetaImageBytes(mha)).toBe(true);
+
+    const inspected = inspectMetaImage(mha);
+    expect(inspected.objectType).toBe("Image");
+    expect(inspected.nDims).toBe(3);
+    expect(inspected.dimSize).toEqual([4, 4, 2]);
+    expect(inspected.elementSpacing).toBe("0.75 0.75 1.5");
+    expect(inspected.offset).toBe("-80.5 -95.0 -40.0");
+    expect(inspected.voxelByteLength).toBe(64);
+    expect(inspected.comments).toHaveLength(1);
+    expect(inspected.keyValues.PatientName).toBe("Vance^Eleanor");
+
+    const scanned = scanMetaImage(mha, "basic");
+    expect(scanned.compliant).toBe(false);
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(9);
+
+    const shifted = deidentifyMetaImage(mha, {
+      profile: "retain-dates-shifted",
+      secret: "mha-secret-key",
+    });
+    expect(shifted.scoreAfter).toBe(100);
+    expect(shifted.gradeAfter).toBe("A+");
+    expect(shifted.remappedUids).toBe(2);
+    expect(shifted.clearedComments).toBe(1);
+    expect(shifted.voxelPayloadPreserved).toBe(true);
+    expect(shifted.voxelSha256After).toBe(inspected.voxelSha256);
+    expect(verifyUidVault(shifted.vault, "mha-secret-key")).toBe(true);
+
+    const postInspect = inspectMetaImage(shifted.outputBytes);
+    expect(postInspect.dimSize).toEqual([4, 4, 2]);
+    expect(postInspect.transformMatrix).toBe(inspected.transformMatrix);
+    expect(postInspect.offset).toBe(inspected.offset);
+    expect(postInspect.elementSpacing).toBe(inspected.elementSpacing);
+    expect(postInspect.comments).toHaveLength(0);
+    expect(postInspect.keyValues.Modality).toBe("CT");
+    expect(postInspect.keyValues.PatientIdentityRemoved).toBe("YES");
+    expect(postInspect.keyValues.PatientName).toBe("ANONYMOUS");
+    expect(postInspect.keyValues.PatientBirthDate).toBe("19000101");
+    expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
+    expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
+
+    // MCP dicomguard_mhd tool (total 9 tools)
+    const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
+    const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
+    expect(tools).toHaveLength(9);
+    expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
+
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 102,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_mhd",
+        arguments: { base64: bytesToBase64(mha), profile: "basic", secret: "mcp-mha" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; voxelPayloadPreserved: boolean; remappedUids: number };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.voxelPayloadPreserved).toBe(true);
+    expect(mcpJson.remappedUids).toBe(2);
+
+    // CLI sample --preset mha-elastix + mhd subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-mhd-");
+    const inMha = path.join(tmpDir, "volume.mha");
+    const outMha = path.join(tmpDir, "volume.safe.mha");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "mha-elastix", "-o", inMha]);
+    execFileSync(process.execPath, [
+      cliPath,
+      "mhd",
+      inMha,
+      "--profile",
+      "basic",
+      "--secret",
+      "cli-mha",
+      "-o",
+      outMha,
+    ]);
+    const cleanBytes = new Uint8Array(fs.readFileSync(outMha));
+    expect(scanMetaImage(cleanBytes, "basic").score).toBe(100);
+    expect(inspectMetaImage(cleanBytes).voxelSha256).toBe(inspected.voxelSha256);
   });
 });

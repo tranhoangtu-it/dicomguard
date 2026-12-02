@@ -3,24 +3,29 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
   buildSampleDicomBytes,
+  buildSampleMetaImageBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomWebJson,
+  deidentifyMetaImage,
   deidentifyNifti1,
   deidentifyNrrd,
   inspectDicom,
+  inspectMetaImage,
   inspectNifti1,
   inspectNrrd,
   isDicomWebJson,
+  isMetaImageBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
+  scanMetaImage,
   scanNifti1,
   scanNrrd,
   serializeSequenceItems,
@@ -33,24 +38,29 @@ export {
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
   buildSampleDicomBytes,
+  buildSampleMetaImageBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomWebJson,
+  deidentifyMetaImage,
   deidentifyNifti1,
   deidentifyNrrd,
   inspectDicom,
+  inspectMetaImage,
   inspectNifti1,
   inspectNrrd,
   isDicomWebJson,
+  isMetaImageBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
   scanDicomWebJson,
+  scanMetaImage,
   scanNifti1,
   scanNrrd,
   serializeSequenceItems,
@@ -59,7 +69,13 @@ export {
 };
 
 export interface BrowserDicomPreset {
-  id: "ct-chest" | "ultrasound-burned" | "sr-report" | "nifti-brain" | "nrrd-slicer";
+  id:
+    | "ct-chest"
+    | "ultrasound-burned"
+    | "sr-report"
+    | "nifti-brain"
+    | "nrrd-slicer"
+    | "mha-elastix";
   label: string;
   description: string;
 }
@@ -94,5 +110,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "3D Slicer Volume (.nrrd)",
     description:
       "Synthetic NRRD0004 volume with # comment, DICOM.Patient*/UIDs, TumorCore label & INT16 voxels.",
+  },
+  {
+    id: "mha-elastix",
+    label: "ITK / Elastix MetaImage (.mha)",
+    description:
+      "Synthetic 3D CT MetaImage volume with TransformMatrix, Offset, ElementSpacing, PHI tags & INT16 voxels.",
   },
 ];

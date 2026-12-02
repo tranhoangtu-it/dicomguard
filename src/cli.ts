@@ -7,11 +7,13 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
   buildSampleDicomBytes,
+  buildSampleMetaImageBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyMetaImage,
   deidentifyNifti1,
   deidentifyNrrd,
   formatDicomBadgeMarkdown,
@@ -20,10 +22,12 @@ import {
   formatDicomScanMarkdown,
   formatDicomScanSarif,
   inspectDicom,
+  inspectMetaImage,
   inspectNifti1,
   inspectNrrd,
   scanDicom,
   scanDicomWebJson,
+  scanMetaImage,
   scanNifti1,
   scanNrrd,
 } from "./index.js";
@@ -49,14 +53,15 @@ Usage:
   dicomguard dicomweb <file.json>       Audit or de-identify DICOMweb PS3.18 JSON / QIDO-RS payloads
   dicomguard nifti <file.nii>           Audit or de-identify NIfTI-1 (.nii) brain MRI headers (voxels preserved)
   dicomguard nrrd <file.nrrd>           Audit or de-identify NRRD (.nrrd/.nhdr) 3D Slicer volume headers
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, or NRRD fixture
+  dicomguard mhd <file.mhd|file.mha>    Audit or de-identify ITK / Elastix MetaImage volume headers
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, or MetaImage fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -182,6 +187,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "dicomweb",
     "nifti",
     "nrrd",
+    "mhd",
     "sample",
     "tags",
     "guard",
@@ -258,6 +264,15 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes NRRD volume sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "mha-elastix") {
+      const bytes = buildSampleMetaImageBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample-mha-elastix.mha";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(`Generated ${bytes.length} bytes MetaImage volume sample -> ${resolved}`);
       return;
     }
     const preset: "ct-chest" | "ultrasound-burned" | "sr-report" =
@@ -548,6 +563,60 @@ function main(): void {
     } else {
       console.log(
         `dicomguard nrrd: score=${res.scoreBefore}->${res.scoreAfter}, remappedUIDs=${res.remappedUids}, voxelPayloadPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "mhd") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard mhd <file.mhd|file.mha> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--vault <vault.json>] [--vault-out <vault.json>] [-o <out.mha>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanMetaImage(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const seedVault =
+      typeof flags.vault === "string"
+        ? (JSON.parse(fs.readFileSync(path.resolve(flags.vault), "utf-8")) as UidVaultData)
+        : undefined;
+    const res = deidentifyMetaImage(bytes, { profile, secret, vault: seedVault });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.(mhd|mha)$/i, "")}.safe.mha`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (typeof flags["vault-out"] === "string") {
+      writeTextOut(flags["vault-out"], `${JSON.stringify(res.vault, null, 2)}\n`);
+    }
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectMetaImage(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard mhd: score=${res.scoreBefore}->${res.scoreAfter}, remappedUIDs=${res.remappedUids}, voxelPayloadPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
       );
     }
     return;

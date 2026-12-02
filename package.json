@@ -1,7 +1,7 @@
 {
   "name": "dicomguard",
-  "version": "0.8.0",
-  "description": "Zero-dependency binary DICOM Part 10, DICOMweb PS3.18, NIfTI-1 (.nii) & NRRD (.nrrd) inspector, NEMA PS3.15 de-identifier, burned-in PHI risk detector & MCP server — 100% offline.",
+  "version": "0.9.0",
+  "description": "Zero-dependency binary DICOM Part 10, DICOMweb PS3.18, NIfTI-1 (.nii), NRRD (.nrrd) & ITK MetaImage (.mhd/.mha) inspector, NEMA PS3.15 de-identifier, burned-in PHI risk detector & MCP server — 100% offline.",
   "type": "module",
   "license": "MIT",
   "author": "Tran Hoang Tu <tranhoangtu.it@gmail.com>",
