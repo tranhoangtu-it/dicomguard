@@ -271,10 +271,14 @@ export function base64ToBytes(b64: string): Uint8Array {
 
   let outIdx = 0;
   for (let i = 0; i < clean.length; i += 4) {
-    const c0 = lookup[clean.charCodeAt(i)] ?? 0;
-    const c1 = lookup[clean.charCodeAt(i + 1)] ?? 0;
-    const c2 = lookup[clean.charCodeAt(i + 2)] ?? 0;
-    const c3 = lookup[clean.charCodeAt(i + 3)] ?? 0;
+    const r0 = lookup[clean.charCodeAt(i)] ?? -1;
+    const r1 = lookup[clean.charCodeAt(i + 1)] ?? -1;
+    const r2 = lookup[clean.charCodeAt(i + 2)] ?? -1;
+    const r3 = lookup[clean.charCodeAt(i + 3)] ?? -1;
+    const c0 = r0 < 0 ? 0 : r0;
+    const c1 = r1 < 0 ? 0 : r1;
+    const c2 = r2 < 0 ? 0 : r2;
+    const c3 = r3 < 0 ? 0 : r3;
     const triplet = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
     if (outIdx < out.length) out[outIdx++] = (triplet >> 16) & 0xff;
     if (outIdx < out.length) out[outIdx++] = (triplet >> 8) & 0xff;

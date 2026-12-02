@@ -4,6 +4,7 @@ import {
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleEdfBytes,
   buildSampleGifti,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
@@ -14,6 +15,7 @@ import {
   deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomWebJson,
+  deidentifyEdf,
   deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
@@ -21,6 +23,7 @@ import {
   deidentifyNrrd,
   inspectBidsSidecar,
   inspectDicom,
+  inspectEdf,
   inspectGifti,
   inspectMetaImage,
   inspectMgh,
@@ -28,6 +31,7 @@ import {
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
+  isEdfBytes,
   isGiftiText,
   isMetaImageBytes,
   isMghBytes,
@@ -38,6 +42,7 @@ import {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanEdf,
   scanGifti,
   scanMetaImage,
   scanMgh,
@@ -54,6 +59,7 @@ export {
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleEdfBytes,
   buildSampleGifti,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
@@ -64,6 +70,7 @@ export {
   deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomWebJson,
+  deidentifyEdf,
   deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
@@ -71,6 +78,7 @@ export {
   deidentifyNrrd,
   inspectBidsSidecar,
   inspectDicom,
+  inspectEdf,
   inspectGifti,
   inspectMetaImage,
   inspectMgh,
@@ -78,6 +86,7 @@ export {
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
+  isEdfBytes,
   isGiftiText,
   isMetaImageBytes,
   isMghBytes,
@@ -88,6 +97,7 @@ export {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanEdf,
   scanGifti,
   scanMetaImage,
   scanMgh,
@@ -107,7 +117,8 @@ export interface BrowserDicomPreset {
     | "nrrd-slicer"
     | "mha-elastix"
     | "mgh-freesurfer"
-    | "gifti-surface";
+    | "gifti-surface"
+    | "edf-eeg";
   label: string;
   description: string;
 }
@@ -160,5 +171,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Cortical Surface GIfTI (.gii)",
     description:
       "Synthetic GIfTI 1.0 cortical pial surface XML with PHI comments, SubjectID/UserName/UIDs, TransformMatrix & mesh Data.",
+  },
+  {
+    id: "edf-eeg",
+    label: "Clinical EEG / PSG EDF+ (.edf)",
+    description:
+      "Synthetic 2-channel EDF+C clinical EEG/ECG binary with unmasked patient/recording ASCII headers & INT16 waveform records.",
   },
 ];

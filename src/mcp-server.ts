@@ -5,6 +5,7 @@ import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
+import { deidentifyEdf, scanEdf } from "./edf.js";
 import { deidentifyGifti, scanGifti } from "./gifti.js";
 import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
@@ -12,7 +13,7 @@ import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.12.0";
+export const MCP_SERVER_VERSION = "0.13.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -213,6 +214,21 @@ const MCP_TOOLS = [
       required: ["xml"],
     },
   },
+  {
+    name: "dicomguard_edf",
+    description:
+      "Scan or de-identify a Base64-encoded European Data Format (EDF/EDF+/BDF) clinical EEG/PSG recording header while preserving channel calibrations and waveform records bit-for-bit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .edf or .bdf payload" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic date shifts" },
+        scanOnly: { type: "boolean", description: "Audit only without modifying EDF bytes" },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -350,6 +366,21 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             const res = deidentifyMgh(bytes, {
               keepScanParams:
                 args.keepScanParams === undefined ? true : Boolean(args.keepScanParams),
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
+        } else if (toolName === "dicomguard_edf") {
+          const profile = (args.profile as DicomProfile) ?? "basic";
+          if (args.scanOnly) {
+            data = scanEdf(bytes, profile);
+          } else {
+            const res = deidentifyEdf(bytes, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
             });
             data = {
               ...res,

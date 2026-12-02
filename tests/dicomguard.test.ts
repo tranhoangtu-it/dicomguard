@@ -7,9 +7,11 @@ import { getDicomGuardStatus, installDicomGuards } from "../src/guard.js";
 import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
+  base64ToBytes,
   buildMultiDicomReport,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleEdfBytes,
   buildSampleEncapsulatedDicomBytes,
   buildSampleGifti,
   buildSampleMetaImageBytes,
@@ -22,6 +24,7 @@ import {
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyEdf,
   deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
@@ -36,6 +39,7 @@ import {
   handleMcpRequest,
   inspectBidsSidecar,
   inspectDicom,
+  inspectEdf,
   inspectGifti,
   inspectMetaImage,
   inspectMgh,
@@ -43,6 +47,7 @@ import {
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
+  isEdfBytes,
   isGiftiText,
   isMetaImageBytes,
   isMghBytes,
@@ -53,6 +58,7 @@ import {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanEdf,
   scanGifti,
   scanMetaImage,
   scanMgh,
@@ -287,6 +293,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_bids",
       "dicomguard_mgh",
       "dicomguard_gifti",
+      "dicomguard_edf",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -525,7 +532,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.12.0");
+    expect(APP_VERSION).toBe("0.13.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -775,14 +782,15 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP dicomguard_mhd tool (total 12 tools including dicomguard_gifti)
+    // MCP dicomguard_mhd tool (total 13 tools including dicomguard_edf)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(12);
+    expect(tools).toHaveLength(13);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_gifti")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_edf")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1055,5 +1063,89 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outText = fs.readFileSync(outGii, "utf-8");
     expect(scanGifti(outText).score).toBe(100);
     expect(inspectGifti(outText).meshSha256).toBe(inspected.meshSha256);
+  });
+
+  it("inspects, scans, and de-identifies EDF/EDF+ (.edf) EEG/PSG binaries preserving signal headers & waveforms bit-for-bit (v0.13.0)", () => {
+    const sample = buildSampleEdfBytes();
+    expect(isEdfBytes(sample)).toBe(true);
+    expect(isEdfBytes(new Uint8Array([1, 2, 3]))).toBe(false);
+
+    const inspected = inspectEdf(sample);
+    expect(inspected.format).toBe("EDF+");
+    expect(inspected.numSignals).toBe(2);
+    expect(inspected.headerBytes).toBe(768);
+    expect(inspected.signalLabels).toEqual(["EEG Fp1-Ref", "ECG II"]);
+    expect(inspected.patientId).toContain("Nguyen_Thi_Lan");
+    expect(inspected.recordingId).toContain("Dr_Tran");
+
+    const scanned = scanEdf(sample, "basic");
+    expect(scanned.compliant).toBe(false);
+    expect(scanned.score).toBeLessThan(100);
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(4);
+
+    // Basic profile clears patient, recording, startDate, startTime & preserves bytes[256..] bit-for-bit
+    const basicRes = deidentifyEdf(sample, { profile: "basic", secret: "edf-key" });
+    expect(basicRes.scoreAfter).toBe(100);
+    expect(basicRes.gradeAfter).toBe("A+");
+    expect(basicRes.signalPayloadPreserved).toBe(true);
+    expect(basicRes.signalSha256After).toBe(inspected.signalSha256);
+    const basicHdr = inspectEdf(basicRes.outputBytes);
+    expect(basicHdr.patientId).toBe("X X X X");
+    expect(basicHdr.recordingId).toBe("Startdate X X X X");
+    expect(basicHdr.startDate).toBe("01.01.85");
+    expect(basicHdr.startTime).toBe("00.00.00");
+
+    // Date-shifted profile shifts startDate consistently while anonymizing patient/staff
+    const shiftedRes = deidentifyEdf(sample, {
+      profile: "retain-dates-shifted",
+      secret: "edf-key",
+    });
+    expect(shiftedRes.scoreAfter).toBe(100);
+    expect(shiftedRes.signalPayloadPreserved).toBe(true);
+    const shiftedHdr = inspectEdf(shiftedRes.outputBytes);
+    expect(shiftedHdr.startDate).not.toBe("18.11.25");
+    expect(shiftedHdr.recordingId).not.toContain("Dr_Tran");
+    expect(shiftedHdr.recordingId).not.toContain("18-NOV-2025");
+
+    // Retain-device profile keeps NihonKohden_EEG1200 equipment code
+    const devRes = deidentifyEdf(sample, { profile: "retain-device" });
+    expect(devRes.scoreAfter).toBe(100);
+    expect(inspectEdf(devRes.outputBytes).recordingId).toBe("Startdate X X X NihonKohden_EEG1200");
+
+    // Verify padded Base64 round-trip preserves non-3-multiple binary lengths (e.g. 784 bytes)
+    expect(base64ToBytes(bytesToBase64(new Uint8Array([1, 2, 3, 4])))).toEqual(
+      new Uint8Array([1, 2, 3, 4]),
+    );
+    expect(base64ToBytes(bytesToBase64(new Uint8Array([10, 20, 30, 40, 50])))).toEqual(
+      new Uint8Array([10, 20, 30, 40, 50]),
+    );
+
+    // MCP dicomguard_edf tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 106,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_edf",
+        arguments: { base64: bytesToBase64(sample), profile: "basic", secret: "mcp-edf" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; signalPayloadPreserved: boolean; signalSha256After: string };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.signalPayloadPreserved).toBe(true);
+    expect(mcpJson.signalSha256After).toBe(inspected.signalSha256);
+
+    // CLI sample --preset edf-eeg + edf subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-edf-");
+    const inEdf = path.join(tmpDir, "sleep.edf");
+    const outEdf = path.join(tmpDir, "sleep.safe.edf");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "edf-eeg", "-o", inEdf]);
+    execFileSync(process.execPath, [cliPath, "edf", inEdf, "-o", outEdf]);
+    const outBuf = fs.readFileSync(outEdf);
+    expect(scanEdf(outBuf, "basic").score).toBe(100);
+    expect(inspectEdf(outBuf).signalSha256).toBe(inspected.signalSha256);
   });
 });
