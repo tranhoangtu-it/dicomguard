@@ -47,6 +47,10 @@ npx dicomguard sample --preset nrrd-slicer -o volume.nrrd
 npx dicomguard sample --preset mha-elastix -o volume.mha
 npx dicomguard sample --preset mgh-freesurfer -o brain.mgh
 npx dicomguard sample --preset bids-sidecar -o sub-01_T1w.json
+npx dicomguard sample --preset gifti-surface -o lh.pial.gii
+
+# Audit or de-identify GIfTI (.gii) cortical surface XML preserving vertices, triangles, LabelTable & matrices while stripping provenance & UIDs
+npx dicomguard gifti lh.pial.gii --profile retain-dates-shifted --secret "$UID_KEY" -o lh.pial.safe.gii
 
 # Audit or de-identify NIfTI-1 (.nii) neuroimaging volumes (zeroes db_name/descrip/aux_file/intent_name & extensions while keeping 3D/4D voxels SHA-256 identical)
 npx dicomguard nifti brain.nii -o brain.safe.nii
@@ -89,7 +93,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 11 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`) via stdio JSON-RPC 2.0:
+Expose all 12 offline neuroimaging & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`) via stdio JSON-RPC 2.0:
 
 ```json
 {

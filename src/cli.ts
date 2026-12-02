@@ -8,6 +8,7 @@ import {
   buildMultiDicomReport,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleGifti,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -16,6 +17,7 @@ import {
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
@@ -27,6 +29,7 @@ import {
   formatDicomScanSarif,
   inspectBidsSidecar,
   inspectDicom,
+  inspectGifti,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
@@ -34,6 +37,7 @@ import {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanGifti,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -64,14 +68,15 @@ Usage:
   dicomguard mhd <file.mhd|file.mha>    Audit or de-identify ITK / Elastix MetaImage volume headers
   dicomguard mgh <file.mgh>             Audit or de-identify FreeSurfer (.mgh) volume provenance tags
   dicomguard bids <file.json>           Audit or de-identify BIDS neuroimaging JSON sidecar (dcm2niix)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, or BIDS fixture
+  dicomguard gifti <file.gii>           Audit or de-identify GIfTI (.gii) cortical surface XML metadata
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, or GIfTI fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|gifti-surface> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -200,6 +205,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "mhd",
     "mgh",
     "bids",
+    "gifti",
     "sample",
     "tags",
     "guard",
@@ -302,6 +308,14 @@ function main(): void {
       const resolved = path.resolve(outFile);
       writeTextOut(resolved, `${jsonText}\n`);
       console.log(`Generated ${jsonText.length} chars BIDS sidecar JSON sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "gifti-surface") {
+      const xmlText = buildSampleGifti();
+      const outFile = outputPath ?? positionals[0] ?? "sample-cortical.gii";
+      const resolved = path.resolve(outFile);
+      writeTextOut(resolved, `${xmlText}\n`);
+      console.log(`Generated ${xmlText.length} chars GIfTI surface XML sample -> ${resolved}`);
       return;
     }
     const preset: "ct-chest" | "ultrasound-burned" | "sr-report" =
@@ -749,6 +763,59 @@ function main(): void {
     } else {
       console.log(
         `dicomguard bids: modality=${res.modality}, score=${res.scoreBefore}->${res.scoreAfter}, removedKeys=${res.removedKeys}, remappedUIDs=${res.remappedUids} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "gifti") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard gifti <file.gii> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--vault <vault.json>] [--vault-out <vault.json>] [-o <out.gii>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawXml = fs.readFileSync(abs, "utf-8");
+
+    if (flags["scan-only"]) {
+      const scanRes = scanGifti(rawXml, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const seedVault =
+      typeof flags.vault === "string"
+        ? (JSON.parse(fs.readFileSync(path.resolve(flags.vault), "utf-8")) as UidVaultData)
+        : undefined;
+    const res = deidentifyGifti(rawXml, { profile, secret, vault: seedVault });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.gii$/i, "")}.safe.gii`;
+    writeTextOut(outPath, `${res.outputText}\n`);
+    if (typeof flags["vault-out"] === "string") {
+      writeTextOut(flags["vault-out"], `${JSON.stringify(res.vault, null, 2)}\n`);
+    }
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputText: undefined,
+            outputPath: outPath,
+            header: inspectGifti(res.outputText),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard gifti: score=${res.scoreBefore}->${res.scoreAfter}, meshPayloadPreserved=${res.meshPayloadPreserved}, remappedUIDs=${res.remappedUids} -> ${outPath}`,
       );
     }
     return;

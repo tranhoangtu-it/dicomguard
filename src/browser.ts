@@ -4,6 +4,7 @@ import {
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleGifti,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -13,18 +14,21 @@ import {
   deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomWebJson,
+  deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
   inspectBidsSidecar,
   inspectDicom,
+  inspectGifti,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
+  isGiftiText,
   isMetaImageBytes,
   isMghBytes,
   isNifti1Bytes,
@@ -34,6 +38,7 @@ import {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanGifti,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -49,6 +54,7 @@ export {
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleGifti,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -58,18 +64,21 @@ export {
   deidentifyBidsSidecar,
   deidentifyDicom,
   deidentifyDicomWebJson,
+  deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
   inspectBidsSidecar,
   inspectDicom,
+  inspectGifti,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
+  isGiftiText,
   isMetaImageBytes,
   isMghBytes,
   isNifti1Bytes,
@@ -79,6 +88,7 @@ export {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanGifti,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -96,7 +106,8 @@ export interface BrowserDicomPreset {
     | "nifti-brain"
     | "nrrd-slicer"
     | "mha-elastix"
-    | "mgh-freesurfer";
+    | "mgh-freesurfer"
+    | "gifti-surface";
   label: string;
   description: string;
 }
@@ -143,5 +154,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "FreeSurfer Volume (.mgh)",
     description:
       "Synthetic 3D MRI FreeSurfer .mgh volume with RAS cosines, TR/TE/TI/FOV floats, provenance tags & INT16 voxels.",
+  },
+  {
+    id: "gifti-surface",
+    label: "Cortical Surface GIfTI (.gii)",
+    description:
+      "Synthetic GIfTI 1.0 cortical pial surface XML with PHI comments, SubjectID/UserName/UIDs, TransformMatrix & mesh Data.",
   },
 ];

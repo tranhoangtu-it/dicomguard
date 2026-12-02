@@ -11,6 +11,7 @@ import {
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
+  buildSampleGifti,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -21,6 +22,7 @@ import {
   deidentifyDicom,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
+  deidentifyGifti,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
@@ -34,12 +36,14 @@ import {
   handleMcpRequest,
   inspectBidsSidecar,
   inspectDicom,
+  inspectGifti,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
+  isGiftiText,
   isMetaImageBytes,
   isMghBytes,
   isNifti1Bytes,
@@ -49,6 +53,7 @@ import {
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
+  scanGifti,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -281,6 +286,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_mhd",
       "dicomguard_bids",
       "dicomguard_mgh",
+      "dicomguard_gifti",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -519,7 +525,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.11.0");
+    expect(APP_VERSION).toBe("0.12.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -769,13 +775,14 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP dicomguard_mhd tool (total 11 tools including dicomguard_mgh)
+    // MCP dicomguard_mhd tool (total 12 tools including dicomguard_gifti)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(11);
+    expect(tools).toHaveLength(12);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_gifti")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -971,5 +978,82 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBytes = new Uint8Array(fs.readFileSync(outMgh));
     expect(scanMgh(outBytes).score).toBe(100);
     expect(inspectMgh(outBytes).voxelSha256).toBe(inspected.voxelSha256);
+  });
+
+  it("inspects, scans, and de-identifies GIfTI (.gii) cortical surface meshes preserving vertices, triangles & transform matrices (v0.12.0)", () => {
+    const sample = buildSampleGifti();
+    expect(isGiftiText(sample)).toBe(true);
+    expect(isGiftiText("<html/>")).toBe(false);
+
+    const inspected = inspectGifti(sample);
+    expect(inspected.version).toBe("1.0");
+    expect(inspected.dataArrayCount).toBe(2);
+    expect(inspected.intents).toEqual(["NIFTI_INTENT_POINTSET", "NIFTI_INTENT_TRIANGLE"]);
+    expect(inspected.anatomicalStructurePrimary).toBe("CortexLeft");
+    expect(inspected.geometricType).toBe("Pial");
+    expect(inspected.topologicalType).toBe("Closed");
+
+    const beforeScan = scanGifti(sample);
+    expect(beforeScan.compliant).toBe(false);
+    expect(beforeScan.score).toBeLessThan(100);
+    expect(beforeScan.findings.some((f) => f.region === "xml-comment")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.key === "SubjectID")).toBe(true);
+
+    const cleaned = deidentifyGifti(sample, {
+      profile: "basic",
+      secret: "gifti-test-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.meshPayloadPreserved).toBe(true);
+    expect(cleaned.meshSha256After).toBe(inspected.meshSha256);
+    expect(cleaned.strippedComments).toBeGreaterThanOrEqual(1);
+    expect(cleaned.remappedUids).toBeGreaterThanOrEqual(1);
+    expect(cleaned.outputText).not.toContain("Nguyen^Alice");
+    expect(cleaned.outputText).not.toContain("SUBJ-09412");
+    expect(cleaned.outputText).not.toContain("/Users/jdoe");
+    expect(cleaned.outputText).toContain("CortexLeft");
+    expect(cleaned.outputText).toContain("Pial");
+    expect(cleaned.outputText).toContain("Closed");
+    expect(cleaned.outputText).toContain("NIFTI_XFORM_TALAIRACH");
+
+    const shifted = deidentifyGifti(sample, {
+      profile: "retain-dates-shifted",
+      secret: "gifti-test-key",
+    });
+    expect(shifted.scoreAfter).toBe(100);
+    expect(shifted.meshPayloadPreserved).toBe(true);
+    expect(shifted.outputText).not.toContain("20260415");
+
+    // MCP dicomguard_gifti tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 105,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_gifti",
+        arguments: { xml: sample, profile: "basic", secret: "gifti-mcp-key" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      meshPayloadPreserved: boolean;
+      remappedUids: number;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.meshPayloadPreserved).toBe(true);
+    expect(mcpJson.remappedUids).toBeGreaterThanOrEqual(1);
+
+    // CLI sample --preset gifti-surface + gifti subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-gifti-");
+    const inGii = path.join(tmpDir, "lh.pial.gii");
+    const outGii = path.join(tmpDir, "lh.pial.safe.gii");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "gifti-surface", "-o", inGii]);
+    execFileSync(process.execPath, [cliPath, "gifti", inGii, "-o", outGii]);
+    const outText = fs.readFileSync(outGii, "utf-8");
+    expect(scanGifti(outText).score).toBe(100);
+    expect(inspectGifti(outText).meshSha256).toBe(inspected.meshSha256);
   });
 });

@@ -5,13 +5,14 @@ import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
+import { deidentifyGifti, scanGifti } from "./gifti.js";
 import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.11.0";
+export const MCP_SERVER_VERSION = "0.12.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -197,6 +198,21 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_gifti",
+    description:
+      "Scan or de-identify a GIfTI (.gii) cortical surface XML file, stripping PHI comments and scrubbing SubjectID/PatientName/UserName/Paths/UIDs while preserving AnatomicalStructurePrimary, GeometricType, TopologicalType, TransformMatrix, LabelTable & Data arrays bit-for-bit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        xml: { type: "string", description: "GIfTI (.gii) XML document text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic 2.25.* UIDs" },
+        scanOnly: { type: "boolean", description: "Audit only without mutating GIfTI XML" },
+      },
+      required: ["xml"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -248,6 +264,15 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
         data = args.scanOnly
           ? scanBidsSidecar(rawJson, profile)
           : deidentifyBidsSidecar(rawJson, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+            });
+      } else if (toolName === "dicomguard_gifti") {
+        const rawXml = String(args.xml ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        data = args.scanOnly
+          ? scanGifti(rawXml, profile)
+          : deidentifyGifti(rawXml, {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
             });
