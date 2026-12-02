@@ -12,6 +12,7 @@ import {
   buildSampleDicomBytes,
   buildSampleEncapsulatedDicomBytes,
   buildSampleMetaImageBytes,
+  buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
@@ -21,6 +22,7 @@ import {
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
   deidentifyMetaImage,
+  deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
   deriveDicomUid,
@@ -33,11 +35,13 @@ import {
   inspectBidsSidecar,
   inspectDicom,
   inspectMetaImage,
+  inspectMgh,
   inspectNifti1,
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
   isMetaImageBytes,
+  isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
@@ -46,6 +50,7 @@ import {
   scanDicom,
   scanDicomWebJson,
   scanMetaImage,
+  scanMgh,
   scanNifti1,
   scanNrrd,
   sha256HexBytes,
@@ -275,6 +280,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_nrrd",
       "dicomguard_mhd",
       "dicomguard_bids",
+      "dicomguard_mgh",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -513,7 +519,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.10.0");
+    expect(APP_VERSION).toBe("0.11.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -763,12 +769,13 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP dicomguard_mhd tool (total 10 tools)
+    // MCP dicomguard_mhd tool (total 11 tools including dicomguard_mgh)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(10);
+    expect(tools).toHaveLength(11);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -891,5 +898,78 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const cleanText = fs.readFileSync(outJson, "utf-8");
     expect(scanBidsSidecar(cleanText, "basic").score).toBe(100);
     expect(cleanText).toContain('"RepetitionTime": 2.3');
+  });
+
+  it("inspects, scans, and de-identifies FreeSurfer (.mgh) volumes preserving RAS cosines, scan floats & binary voxels (v0.11.0)", () => {
+    const sample = buildSampleMghBytes();
+    expect(isMghBytes(sample)).toBe(true);
+    expect(isMghBytes(new Uint8Array([0, 1, 2, 3]))).toBe(false);
+
+    const inspected = inspectMgh(sample);
+    expect(inspected.version).toBe(1);
+    expect(inspected.width).toBe(4);
+    expect(inspected.height).toBe(4);
+    expect(inspected.depth).toBe(2);
+    expect(inspected.nframes).toBe(1);
+    expect(inspected.dataTypeName).toBe("MRI_SHORT");
+    expect(inspected.voxelBytes).toBe(64);
+    expect(inspected.headerPaddingDirty).toBe(true);
+    expect(inspected.provenanceByteLength).toBeGreaterThan(50);
+    expect(inspected.scanParams?.tr).toBeCloseTo(2300.0, 2);
+    expect(inspected.scanParams?.te).toBeCloseTo(2.98, 2);
+
+    const beforeScan = scanMgh(sample);
+    expect(beforeScan.compliant).toBe(false);
+    expect(beforeScan.score).toBeLessThan(100);
+    expect(beforeScan.findings.some((f) => f.region === "header-padding")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.region === "provenance-footer")).toBe(true);
+
+    const cleaned = deidentifyMgh(sample);
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.voxelPayloadPreserved).toBe(true);
+    expect(cleaned.voxelSha256After).toBe(inspected.voxelSha256);
+    expect(cleaned.scanParamsPreserved).toBe(true);
+    expect(cleaned.clearedPaddingBytes).toBeGreaterThan(0);
+    expect(cleaned.strippedProvenanceBytes).toBe(inspected.provenanceByteLength);
+
+    const postInspect = inspectMgh(cleaned.outputBytes);
+    expect(postInspect.headerPaddingDirty).toBe(false);
+    expect(postInspect.provenanceByteLength).toBe(0);
+    expect(postInspect.xRas).toEqual(inspected.xRas);
+    expect(postInspect.cRas).toEqual(inspected.cRas);
+    expect(postInspect.scanParams?.fov).toBeCloseTo(256.0, 2);
+    expect(scanMgh(cleaned.outputBytes).compliant).toBe(true);
+
+    // MCP dicomguard_mgh tool
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 104,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_mgh",
+        arguments: { base64: bytesToBase64(sample) },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      voxelPayloadPreserved: boolean;
+      scanParamsPreserved: boolean;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.voxelPayloadPreserved).toBe(true);
+    expect(mcpJson.scanParamsPreserved).toBe(true);
+
+    // CLI sample --preset mgh-freesurfer + mgh subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-mgh-");
+    const inMgh = path.join(tmpDir, "brain.mgh");
+    const outMgh = path.join(tmpDir, "brain.safe.mgh");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "mgh-freesurfer", "-o", inMgh]);
+    execFileSync(process.execPath, [cliPath, "mgh", inMgh, "-o", outMgh]);
+    const outBytes = new Uint8Array(fs.readFileSync(outMgh));
+    expect(scanMgh(outBytes).score).toBe(100);
+    expect(inspectMgh(outBytes).voxelSha256).toBe(inspected.voxelSha256);
   });
 });

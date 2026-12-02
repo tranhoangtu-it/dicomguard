@@ -9,6 +9,7 @@ import {
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
   buildSampleMetaImageBytes,
+  buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   deidentifyBidsSidecar,
@@ -16,6 +17,7 @@ import {
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
   deidentifyMetaImage,
+  deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
   formatDicomBadgeMarkdown,
@@ -26,12 +28,14 @@ import {
   inspectBidsSidecar,
   inspectDicom,
   inspectMetaImage,
+  inspectMgh,
   inspectNifti1,
   inspectNrrd,
   scanBidsSidecar,
   scanDicom,
   scanDicomWebJson,
   scanMetaImage,
+  scanMgh,
   scanNifti1,
   scanNrrd,
 } from "./index.js";
@@ -58,15 +62,16 @@ Usage:
   dicomguard nifti <file.nii>           Audit or de-identify NIfTI-1 (.nii) brain MRI headers (voxels preserved)
   dicomguard nrrd <file.nrrd>           Audit or de-identify NRRD (.nrrd/.nhdr) 3D Slicer volume headers
   dicomguard mhd <file.mhd|file.mha>    Audit or de-identify ITK / Elastix MetaImage volume headers
+  dicomguard mgh <file.mgh>             Audit or de-identify FreeSurfer (.mgh) volume provenance tags
   dicomguard bids <file.json>           Audit or de-identify BIDS neuroimaging JSON sidecar (dcm2niix)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, or BIDS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, or BIDS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|bids-sidecar> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -193,6 +198,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "nifti",
     "nrrd",
     "mhd",
+    "mgh",
     "bids",
     "sample",
     "tags",
@@ -279,6 +285,15 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes MetaImage volume sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "mgh-freesurfer") {
+      const bytes = buildSampleMghBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample-mgh-freesurfer.mgh";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(`Generated ${bytes.length} bytes FreeSurfer MGH volume sample -> ${resolved}`);
       return;
     }
     if (rawPreset === "bids-sidecar") {
@@ -631,6 +646,55 @@ function main(): void {
     } else {
       console.log(
         `dicomguard mhd: score=${res.scoreBefore}->${res.scoreAfter}, remappedUIDs=${res.remappedUids}, voxelPayloadPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "mgh") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard mgh <file.mgh> [--scan-only] [--strip-scan-params] [-o <out.mgh>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanMgh(bytes);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyMgh(bytes, {
+      keepScanParams: !flags["strip-scan-params"],
+    });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.mgh$/i, "")}.safe.mgh`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectMgh(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard mgh: score=${res.scoreBefore}->${res.scoreAfter}, strippedProvenance=${res.strippedProvenanceBytes}B, voxelPayloadPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
       );
     }
     return;

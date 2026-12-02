@@ -5,6 +5,7 @@ import {
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
   buildSampleMetaImageBytes,
+  buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
@@ -13,16 +14,19 @@ import {
   deidentifyDicom,
   deidentifyDicomWebJson,
   deidentifyMetaImage,
+  deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
   inspectBidsSidecar,
   inspectDicom,
   inspectMetaImage,
+  inspectMgh,
   inspectNifti1,
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
   isMetaImageBytes,
+  isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
@@ -31,6 +35,7 @@ import {
   scanDicom,
   scanDicomWebJson,
   scanMetaImage,
+  scanMgh,
   scanNifti1,
   scanNrrd,
   serializeSequenceItems,
@@ -45,6 +50,7 @@ export {
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
   buildSampleMetaImageBytes,
+  buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
@@ -53,16 +59,19 @@ export {
   deidentifyDicom,
   deidentifyDicomWebJson,
   deidentifyMetaImage,
+  deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
   inspectBidsSidecar,
   inspectDicom,
   inspectMetaImage,
+  inspectMgh,
   inspectNifti1,
   inspectNrrd,
   isBidsSidecarJson,
   isDicomWebJson,
   isMetaImageBytes,
+  isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
   parseDicomPart10,
@@ -71,6 +80,7 @@ export {
   scanDicom,
   scanDicomWebJson,
   scanMetaImage,
+  scanMgh,
   scanNifti1,
   scanNrrd,
   serializeSequenceItems,
@@ -85,7 +95,8 @@ export interface BrowserDicomPreset {
     | "sr-report"
     | "nifti-brain"
     | "nrrd-slicer"
-    | "mha-elastix";
+    | "mha-elastix"
+    | "mgh-freesurfer";
   label: string;
   description: string;
 }
@@ -126,5 +137,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "ITK / Elastix MetaImage (.mha)",
     description:
       "Synthetic 3D CT MetaImage volume with TransformMatrix, Offset, ElementSpacing, PHI tags & INT16 voxels.",
+  },
+  {
+    id: "mgh-freesurfer",
+    label: "FreeSurfer Volume (.mgh)",
+    description:
+      "Synthetic 3D MRI FreeSurfer .mgh volume with RAS cosines, TR/TE/TI/FOV floats, provenance tags & INT16 voxels.",
   },
 ];

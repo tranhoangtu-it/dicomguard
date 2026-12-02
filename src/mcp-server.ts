@@ -5,12 +5,13 @@ import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
+import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.10.0";
+export const MCP_SERVER_VERSION = "0.11.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -178,6 +179,24 @@ const MCP_TOOLS = [
       required: ["json"],
     },
   },
+  {
+    name: "dicomguard_mgh",
+    description:
+      "Scan or de-identify a Base64-encoded FreeSurfer (.mgh) uncompressed 3D/4D neuroimaging volume, zeroing non-zero header padding and stripping post-voxel command/provenance footer tags while preserving dimensions, RAS cosines, acquisition floats (TR/TE/TI/flip/FOV) & voxel SHA-256 identical.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .mgh payload" },
+        scanOnly: { type: "boolean", description: "Audit only without mutating header/footer" },
+        keepScanParams: {
+          type: "boolean",
+          description:
+            "Preserve 20-byte MRI scan parameter floats TR/flip/TE/TI/FOV (default: true)",
+        },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -292,6 +311,20 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             const res = deidentifyMetaImage(bytes, {
               profile: (args.profile as DicomProfile) ?? "basic",
               secret: typeof args.secret === "string" ? args.secret : undefined,
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
+        } else if (toolName === "dicomguard_mgh") {
+          if (args.scanOnly) {
+            data = scanMgh(bytes);
+          } else {
+            const res = deidentifyMgh(bytes, {
+              keepScanParams:
+                args.keepScanParams === undefined ? true : Boolean(args.keepScanParams),
             });
             data = {
               ...res,
