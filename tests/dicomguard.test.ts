@@ -11,6 +11,7 @@ import {
   buildMultiDicomReport,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleEncapsulatedDicomBytes,
   buildSampleGifti,
@@ -23,6 +24,7 @@ import {
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyDicom,
+  deidentifyDicomDir,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
   deidentifyEdf,
@@ -41,6 +43,7 @@ import {
   handleMcpRequest,
   inspectBidsSidecar,
   inspectDicom,
+  inspectDicomDir,
   inspectEdf,
   inspectGifti,
   inspectMetaImage,
@@ -49,6 +52,7 @@ import {
   inspectNrrd,
   inspectSvsTiff,
   isBidsSidecarJson,
+  isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
   isGiftiText,
@@ -61,6 +65,7 @@ import {
   parseSequenceItems,
   scanBidsSidecar,
   scanDicom,
+  scanDicomDir,
   scanDicomWebJson,
   scanEdf,
   scanGifti,
@@ -300,6 +305,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_gifti",
       "dicomguard_edf",
       "dicomguard_svs",
+      "dicomguard_dicomdir",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -538,7 +544,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.14.0");
+    expect(APP_VERSION).toBe("0.15.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -788,16 +794,17 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP dicomguard_mhd tool (total 14 tools including dicomguard_edf & dicomguard_svs)
+    // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(15);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_gifti")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_edf")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_svs")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_dicomdir")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1235,5 +1242,71 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outSvsBuf = fs.readFileSync(outSvs);
     expect(scanSvsTiff(outSvsBuf, "basic").score).toBe(100);
     expect(inspectSvsTiff(outSvsBuf).pixelSha256).toBe(inspected.pixelSha256);
+  });
+
+  it("inspects, scans, and de-identifies DICOMDIR Media Storage Directory preserving hierarchy & ReferencedFileID paths (v0.15.0)", () => {
+    const sample = buildSampleDicomDirBytes();
+    expect(isDicomDirBytes(sample)).toBe(true);
+
+    const inspected = inspectDicomDir(sample);
+    expect(inspected.isDicomDir).toBe(true);
+    expect(inspected.mediaStorageSopClassUid).toBe("1.2.840.10008.1.3.10");
+    expect(inspected.recordCount).toBe(4);
+    expect(inspected.patientCount).toBe(1);
+    expect(inspected.studyCount).toBe(1);
+    expect(inspected.seriesCount).toBe(1);
+    expect(inspected.imageCount).toBe(1);
+    expect(inspected.referencedFileIds).toEqual(["IMG00001\\SLICE001"]);
+    expect(inspected.patientNames[0]).toContain("Tran^Minh");
+
+    const scanned = scanDicomDir(sample, { profile: "basic" });
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(8);
+    expect(scanned.score).toBeLessThan(100);
+
+    const basicRes = deidentifyDicomDir(sample, { profile: "basic", secret: "dicomdir-key" });
+    expect(basicRes.scoreAfter).toBe(100);
+    expect(basicRes.gradeAfter).toBe("A+");
+    expect(basicRes.directoryStructurePreserved).toBe(true);
+    expect(basicRes.referencedFileIdsPreserved).toBe(true);
+    expect(basicRes.headerAfter.patientNames).toEqual(["ANONYMOUS"]);
+    expect(basicRes.headerAfter.referencedFileIds).toEqual(["IMG00001\\SLICE001"]);
+
+    const shiftedRes = deidentifyDicomDir(sample, {
+      profile: "retain-dates-shifted",
+      secret: "dicomdir-key",
+    });
+    expect(shiftedRes.scoreAfter).toBe(100);
+    expect(shiftedRes.headerAfter.studyDates[0]).not.toBe("20260410");
+    expect(shiftedRes.directoryStructurePreserved).toBe(true);
+
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 108,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_dicomdir",
+        arguments: { base64: bytesToBase64(sample), profile: "basic", secret: "mcp-ddir" },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      directoryStructurePreserved: boolean;
+      referencedFileIdsPreserved: boolean;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.directoryStructurePreserved).toBe(true);
+    expect(mcpJson.referencedFileIdsPreserved).toBe(true);
+
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-ddir-");
+    const inDirFile = path.join(tmpDir, "DICOMDIR");
+    const outDirFile = path.join(tmpDir, "DICOMDIR.safe");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "dicomdir", "-o", inDirFile]);
+    execFileSync(process.execPath, [cliPath, "dicomdir", inDirFile, "-o", outDirFile]);
+    const outBuf = fs.readFileSync(outDirFile);
+    expect(scanDicomDir(outBuf, { profile: "basic" }).score).toBe(100);
+    expect(inspectDicomDir(outBuf).referencedFileIds).toEqual(["IMG00001\\SLICE001"]);
   });
 });

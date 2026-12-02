@@ -4,6 +4,7 @@ import {
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleGifti,
   buildSampleMetaImageBytes,
@@ -15,6 +16,7 @@ import {
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyDicom,
+  deidentifyDicomDir,
   deidentifyDicomWebJson,
   deidentifyEdf,
   deidentifyGifti,
@@ -25,6 +27,7 @@ import {
   deidentifySvsTiff,
   inspectBidsSidecar,
   inspectDicom,
+  inspectDicomDir,
   inspectEdf,
   inspectGifti,
   inspectMetaImage,
@@ -33,6 +36,7 @@ import {
   inspectNrrd,
   inspectSvsTiff,
   isBidsSidecarJson,
+  isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
   isGiftiText,
@@ -45,6 +49,7 @@ import {
   parseSequenceItems,
   scanBidsSidecar,
   scanDicom,
+  scanDicomDir,
   scanDicomWebJson,
   scanEdf,
   scanGifti,
@@ -64,6 +69,7 @@ export {
   assessBurnedInRisk,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleGifti,
   buildSampleMetaImageBytes,
@@ -75,6 +81,7 @@ export {
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyDicom,
+  deidentifyDicomDir,
   deidentifyDicomWebJson,
   deidentifyEdf,
   deidentifyGifti,
@@ -85,6 +92,7 @@ export {
   deidentifySvsTiff,
   inspectBidsSidecar,
   inspectDicom,
+  inspectDicomDir,
   inspectEdf,
   inspectGifti,
   inspectMetaImage,
@@ -93,6 +101,7 @@ export {
   inspectNrrd,
   inspectSvsTiff,
   isBidsSidecarJson,
+  isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
   isGiftiText,
@@ -105,6 +114,7 @@ export {
   parseSequenceItems,
   scanBidsSidecar,
   scanDicom,
+  scanDicomDir,
   scanDicomWebJson,
   scanEdf,
   scanGifti,
@@ -129,7 +139,8 @@ export interface BrowserDicomPreset {
     | "mgh-freesurfer"
     | "gifti-surface"
     | "edf-eeg"
-    | "svs-pathology";
+    | "svs-pathology"
+    | "dicomdir";
   label: string;
   description: string;
 }
@@ -194,5 +205,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Aperio SVS Pathology Slide (.svs)",
     description:
       "Synthetic Aperio SVS whole-slide TIFF with specimen ID, pathologist Artist, GPS/EXIF pointers & bit-exact pixel strip payload.",
+  },
+  {
+    id: "dicomdir",
+    label: "DICOMDIR Media Directory",
+    description:
+      "Synthetic DICOMDIR (0004,1220) Media Storage Directory with PATIENT/STUDY/SERIES/IMAGE records & ReferencedFileID pointers.",
   },
 ];

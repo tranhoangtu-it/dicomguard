@@ -3,6 +3,7 @@ import { assessBurnedInRisk } from "./burned-in.js";
 import { base64ToBytes, bytesToBase64 } from "./crypto-lite.js";
 import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
+import { deidentifyDicomDir, scanDicomDir } from "./dicomdir.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
 import { deidentifyEdf, scanEdf } from "./edf.js";
@@ -14,7 +15,7 @@ import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.14.0";
+export const MCP_SERVER_VERSION = "0.15.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -245,6 +246,22 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_dicomdir",
+    description:
+      "Scan or de-identify a Base64-encoded binary DICOMDIR Media Storage Directory (0004,1220) per NEMA PS3.15 while keeping directory record counts and (0004,1500) ReferencedFileID media paths intact.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary DICOMDIR payload" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic 2.25.* UIDs" },
+        keepPrivate: { type: "boolean", description: "Retain odd-group private vendor tags" },
+        scanOnly: { type: "boolean", description: "Audit only without modifying DICOMDIR bytes" },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -412,6 +429,23 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             const res = deidentifySvsTiff(bytes, {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
+        } else if (toolName === "dicomguard_dicomdir") {
+          const profile = (args.profile as DicomProfile) ?? "basic";
+          const keepPrivate = Boolean(args.keepPrivate);
+          if (args.scanOnly) {
+            data = scanDicomDir(bytes, { profile, keepPrivate });
+          } else {
+            const res = deidentifyDicomDir(bytes, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+              keepPrivate,
             });
             data = {
               ...res,

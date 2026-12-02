@@ -8,6 +8,7 @@ import {
   buildMultiDicomReport,
   buildSampleBidsSidecarJson,
   buildSampleDicomBytes,
+  buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleGifti,
   buildSampleMetaImageBytes,
@@ -17,6 +18,7 @@ import {
   buildSampleSvsBytes,
   deidentifyBidsSidecar,
   deidentifyDicom,
+  deidentifyDicomDir,
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
   deidentifyEdf,
@@ -33,6 +35,7 @@ import {
   formatDicomScanSarif,
   inspectBidsSidecar,
   inspectDicom,
+  inspectDicomDir,
   inspectEdf,
   inspectGifti,
   inspectMetaImage,
@@ -42,6 +45,7 @@ import {
   inspectSvsTiff,
   scanBidsSidecar,
   scanDicom,
+  scanDicomDir,
   scanDicomWebJson,
   scanEdf,
   scanGifti,
@@ -79,14 +83,15 @@ Usage:
   dicomguard gifti <file.gii>           Audit or de-identify GIfTI (.gii) cortical surface XML metadata
   dicomguard edf <file.edf>             Audit or de-identify EDF/EDF+/BDF (.edf/.bdf) clinical EEG/PSG waveforms
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US/SR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, GIfTI, EDF+, or SVS fixture
+  dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -218,6 +223,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "gifti",
     "edf",
     "svs",
+    "dicomdir",
     "sample",
     "tags",
     "guard",
@@ -347,6 +353,17 @@ function main(): void {
       fs.writeFileSync(resolved, bytes);
       console.log(
         `Generated ${bytes.length} bytes Aperio SVS whole-slide pathology sample -> ${resolved}`,
+      );
+      return;
+    }
+    if (rawPreset === "dicomdir") {
+      const bytes = buildSampleDicomDirBytes();
+      const outFile = outputPath ?? positionals[0] ?? "DICOMDIR";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes DICOMDIR Media Storage Directory sample -> ${resolved}`,
       );
       return;
     }
@@ -942,6 +959,53 @@ function main(): void {
     } else {
       console.log(
         `dicomguard svs: variant=${res.variant}, score=${res.scoreBefore}->${res.scoreAfter}, pixelPayloadPreserved=${res.pixelPayloadPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "dicomdir") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard dicomdir <DICOMDIR> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--keep-private] [-o <DICOMDIR.safe>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawBytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanDicomDir(rawBytes, { file: abs, profile, keepPrivate });
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyDicomDir(rawBytes, { profile, secret, keepPrivate });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs}.safe`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectDicomDir(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard dicomdir: records=${res.headerAfter.recordCount}, score=${res.scoreBefore}->${res.scoreAfter}, structurePreserved=${res.directoryStructurePreserved}, refsPreserved=${res.referencedFileIdsPreserved} -> ${outPath}`,
       );
     }
     return;
