@@ -6,11 +6,15 @@ import {
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
+  deidentifyDicomWebJson,
   inspectDicom,
+  isDicomWebJson,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
+  scanDicomWebJson,
   serializeSequenceItems,
+  toDicomWebJson,
   verifyUidVault,
 } from "./index.js";
 
@@ -22,11 +26,15 @@ export {
   buildSampleSequenceDicomBytes,
   bytesToBase64,
   deidentifyDicom,
+  deidentifyDicomWebJson,
   inspectDicom,
+  isDicomWebJson,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
+  scanDicomWebJson,
   serializeSequenceItems,
+  toDicomWebJson,
   verifyUidVault,
 };
 

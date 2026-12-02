@@ -55,6 +55,9 @@ npx dicomguard clean sample-ct.dcm --secret "$UID_KEY" --vault-out uid-vault.jso
 # Batch-anonymize a multi-slice CT/MR study folder sharing a single signed UidVault
 npx dicomguard clean-dir ./ct-study --secret "$UID_KEY" --vault-out uid-vault.json -o ./ct-study-safe
 
+# Audit or de-identify DICOMweb PS3.18 JSON / QIDO-RS study arrays preserving PixelData BulkDataURI
+npx dicomguard dicomweb qido-studies.json --profile retain-dates-shifted --secret "$UID_KEY" -o qido-studies.safe.json
+
 # Shift clinical/birth dates deterministically while preserving intervals
 npx dicomguard clean sample-ct.dcm --profile retain-dates-shifted --secret "$UID_KEY" -o sample-ct.shifted.dcm
 
@@ -66,7 +69,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 5 offline DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`) via stdio JSON-RPC 2.0:
+Expose all 6 offline DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`) via stdio JSON-RPC 2.0:
 
 ```json
 {

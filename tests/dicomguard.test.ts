@@ -14,6 +14,7 @@ import {
   bytesToBase64,
   deidentifyDicom,
   deidentifyDicomSeries,
+  deidentifyDicomWebJson,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
@@ -22,10 +23,13 @@ import {
   formatDicomScanSarif,
   handleMcpRequest,
   inspectDicom,
+  isDicomWebJson,
   parseDicomPart10,
   parseSequenceItems,
   scanDicom,
+  scanDicomWebJson,
   sha256HexBytes,
+  toDicomWebJson,
   verifyUidVault,
 } from "../src/index.js";
 
@@ -246,6 +250,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_deidentify_base64",
       "dicomguard_burned_in_risk",
       "dicomguard_list_tags",
+      "dicomguard_dicomweb",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -437,5 +442,111 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
     });
     expect(postShifted.score).toBe(100);
+  });
+
+  it("scans, de-identifies & exports DICOMweb PS3.18 QIDO-RS JSON while preserving PixelData BulkDataURI", () => {
+    const ctBytes = buildSampleDicomBytes("ct-chest");
+    const webObj = toDicomWebJson(ctBytes);
+    expect(isDicomWebJson(webObj)).toBe(true);
+    expect(isDicomWebJson({ hello: "world" })).toBe(false);
+    expect(webObj["00080060"]?.Value?.[0]).toBe("CT");
+
+    const qidoArray = [
+      {
+        "00080018": { vr: "UI", Value: ["1.2.840.113619.2.55.3.1001"] },
+        "00080060": { vr: "CS", Value: ["CT"] },
+        "00100010": { vr: "PN", Value: [{ Alphabetic: "Vance^Eleanor" }] },
+        "00100020": { vr: "LO", Value: ["MRN-WEB-01"] },
+        "00100030": { vr: "DA", Value: ["19320410"] },
+        "00080020": { vr: "DA", Value: ["20260301"] },
+        "0020000D": { vr: "UI", Value: ["1.2.840.113619.2.55.3.999"] },
+        "00090010": { vr: "LO", Value: ["VENDOR_PRIVATE_WEB"] },
+        "0040A160": {
+          vr: "UT",
+          Value: ["Patient Eleanor Vance (MRN-WEB-01), email dr.vance@clinic.org, nodule 14.2 mm."],
+        },
+        "0040A730": {
+          vr: "SQ",
+          Value: [
+            {
+              "0040A075": { vr: "PN", Value: [{ Alphabetic: "House^Gregory" }] },
+              "0040A124": { vr: "UI", Value: ["1.2.840.113619.2.55.3.1001"] },
+            },
+          ],
+        },
+        "7FE00010": {
+          vr: "OB",
+          BulkDataURI: "https://pacs.example.org/wado-rs/studies/1/frames/1",
+        },
+      },
+    ];
+
+    const scanned = scanDicomWebJson(qidoArray);
+    expect(scanned.datasetCount).toBe(1);
+    expect(scanned.findings.length).toBeGreaterThanOrEqual(8);
+
+    const res = deidentifyDicomWebJson(qidoArray, {
+      profile: "retain-dates-shifted",
+      secret: "dicomweb-test-key",
+    });
+    expect(APP_VERSION).toBe("0.6.0");
+    expect(res.scoreAfter).toBe(100);
+    expect(res.remappedUids).toBeGreaterThanOrEqual(3);
+    const safeItem =
+      (res.data as Array<Record<string, { Value?: unknown[]; BulkDataURI?: string }>>)[0] ?? {};
+    expect(safeItem["00090010"]).toBeUndefined();
+    expect(safeItem["00100010"]?.Value?.[0]).toEqual({ Alphabetic: "ANONYMOUS" });
+    expect(safeItem["00100030"]?.Value?.[0]).toBe("19000101");
+    expect(safeItem["00080020"]?.Value?.[0]).not.toBe("20260301");
+    expect(safeItem["00120062"]?.Value?.[0]).toBe("YES");
+    expect(safeItem["7FE00010"]?.BulkDataURI).toBe(
+      "https://pacs.example.org/wado-rs/studies/1/frames/1",
+    );
+    expect(String(safeItem["0040A160"]?.Value?.[0])).toContain("14.2 mm");
+    expect(String(safeItem["0040A160"]?.Value?.[0])).not.toContain("dr.vance@clinic.org");
+    const sqItem = safeItem["0040A730"]?.Value?.[0] as Record<string, { Value?: unknown[] }>;
+    expect(sqItem["00080018"]).toBeUndefined();
+    expect(sqItem["0040A075"]?.Value?.[0]).toEqual({ Alphabetic: "ANONYMOUS" });
+    expect(sqItem["0040A124"]?.Value?.[0]).toBe(safeItem["00080018"]?.Value?.[0]);
+    expect(verifyUidVault(res.vault, "dicomweb-test-key")).toBe(true);
+
+    // MCP dicomguard_dicomweb tool call
+    const mcpResp = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 42,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_dicomweb",
+        arguments: { json: JSON.stringify(qidoArray), profile: "basic", secret: "mcp-web" },
+      },
+    });
+    const mcpPayload = JSON.parse(
+      (mcpResp?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; datasetCount: number };
+    expect(mcpPayload.scoreAfter).toBe(100);
+    expect(mcpPayload.datasetCount).toBe(1);
+
+    // CLI dicomweb subcommand E2E
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dicomguard-web-"));
+    try {
+      const inJson = path.join(tmpDir, "qido.json");
+      const outJson = path.join(tmpDir, "qido.safe.json");
+      fs.writeFileSync(inJson, JSON.stringify(qidoArray), "utf-8");
+      execFileSync(
+        process.execPath,
+        [cliPath, "dicomweb", inJson, "--profile", "basic", "--secret", "cli-key", "-o", outJson],
+        { encoding: "utf-8" },
+      );
+      const outParsed = JSON.parse(fs.readFileSync(outJson, "utf-8")) as Array<
+        Record<string, { Value?: unknown[]; BulkDataURI?: string }>
+      >;
+      expect(outParsed[0]?.["00120062"]?.Value?.[0]).toBe("YES");
+      expect(outParsed[0]?.["7FE00010"]?.BulkDataURI).toBe(
+        "https://pacs.example.org/wado-rs/studies/1/frames/1",
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

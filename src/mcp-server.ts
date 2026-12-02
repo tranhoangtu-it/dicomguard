@@ -2,10 +2,11 @@ import { assessBurnedInRisk } from "./burned-in.js";
 import { base64ToBytes, bytesToBase64 } from "./crypto-lite.js";
 import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
 import { parseDicomPart10 } from "./dicom-binary.js";
+import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
 import type { DicomProfile } from "./types.js";
 
-export const MCP_SERVER_VERSION = "0.5.0";
+export const MCP_SERVER_VERSION = "0.6.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -84,6 +85,29 @@ const MCP_TOOLS = [
       properties: {},
     },
   },
+  {
+    name: "dicomguard_dicomweb",
+    description:
+      "Scan or de-identify a DICOMweb PS3.18 JSON dataset (QIDO-RS / WADO-RS) per NEMA PS3.15 while keeping PixelData BulkDataURI intact.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        json: {
+          type: "string",
+          description: "DICOMweb PS3.18 JSON string (single dataset object or QIDO-RS array)",
+        },
+        profile: {
+          type: "string",
+          enum: ["basic", "retain-dates-shifted", "retain-device"],
+          description: "NEMA PS3.15 confidentiality profile (default: basic)",
+        },
+        secret: { type: "string", description: "HMAC key for deterministic 2.25.* UIDs" },
+        keepPrivate: { type: "boolean", description: "Retain odd-group private attributes" },
+        scanOnly: { type: "boolean", description: "Audit only without mutating attributes" },
+      },
+      required: ["json"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -118,6 +142,17 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
       let data: unknown;
       if (toolName === "dicomguard_list_tags") {
         data = { total: DICOM_CONFIDENTIALITY_RULES.length, rules: DICOM_CONFIDENTIALITY_RULES };
+      } else if (toolName === "dicomguard_dicomweb") {
+        const rawJson = String(args.json ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        const keepPrivate = Boolean(args.keepPrivate);
+        data = args.scanOnly
+          ? scanDicomWebJson(rawJson, { profile, keepPrivate })
+          : deidentifyDicomWebJson(rawJson, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+              keepPrivate,
+            });
       } else {
         const b64 = String(args.base64 ?? "");
         const bytes = base64ToBytes(b64);

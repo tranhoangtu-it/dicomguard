@@ -36,9 +36,9 @@ import {
   type UidVaultData,
 } from "./types.js";
 
-const DEVICE_RETAIN_TAGS = new Set(["0008,1010", "0018,1000", "0018,1030"]);
-const NARRATIVE_TEXT_TAGS = new Set(["0040,A160", "0010,4000", "0032,4000"]);
-const SHIFT_DATE_TAGS = new Set([
+export const DEVICE_RETAIN_TAGS = new Set(["0008,1010", "0018,1000", "0018,1030"]);
+export const NARRATIVE_TEXT_TAGS = new Set(["0040,A160", "0010,4000", "0032,4000"]);
+export const SHIFT_DATE_TAGS = new Set([
   "0008,0020",
   "0008,0021",
   "0008,0022",
@@ -82,7 +82,7 @@ function computeGrade(score: number): DicomFileScanResult["grade"] {
   return "F";
 }
 
-function computeScanScore(findings: DicomPhiFinding[]): {
+export function computeScanScore(findings: DicomPhiFinding[]): {
   score: number;
   grade: DicomFileScanResult["grade"];
 } {

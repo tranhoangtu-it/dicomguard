@@ -1,5 +1,5 @@
 export const APP_NAME = "dicomguard";
-export const APP_VERSION = "0.5.0";
+export const APP_VERSION = "0.6.0";
 
 export * from "./types.js";
 export * from "./crypto-lite.js";
@@ -8,5 +8,6 @@ export * from "./dicom-binary.js";
 export * from "./burned-in.js";
 export * from "./sr-text.js";
 export * from "./deidentify.js";
+export * from "./dicomweb.js";
 export * from "./reporters.js";
 export { MCP_SERVER_VERSION, handleMcpRequest } from "./mcp-server.js";

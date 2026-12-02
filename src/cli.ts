@@ -9,6 +9,7 @@ import {
   buildSampleDicomBytes,
   deidentifyDicom,
   deidentifyDicomSeries,
+  deidentifyDicomWebJson,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
   formatDicomScanJunit,
@@ -16,6 +17,7 @@ import {
   formatDicomScanSarif,
   inspectDicom,
   scanDicom,
+  scanDicomWebJson,
 } from "./index.js";
 import { startMcpServer } from "./mcp-server.js";
 import type { DicomFileScanResult, DicomProfile, Severity, UidVaultData } from "./types.js";
@@ -36,6 +38,7 @@ Usage:
   dicomguard scan [path...]             Audit .dcm files/dirs for unredacted PHI & burned-in risk
   dicomguard clean <file.dcm>           Anonymize binary DICOM per NEMA PS3.15 (PixelData preserved byte-for-byte)
   dicomguard clean-dir <in-dir>         Batch-anonymize multi-slice DICOM studies sharing one signed UidVault
+  dicomguard dicomweb <file.json>       Audit or de-identify DICOMweb PS3.18 JSON / QIDO-RS payloads
   dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10 CT/US test file
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
@@ -166,6 +169,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "scan",
     "clean",
     "clean-dir",
+    "dicomweb",
     "sample",
     "tags",
     "guard",
@@ -359,6 +363,61 @@ function main(): void {
           "Tip: Find dicomguard useful? Star it at https://github.com/tranhoangtu-it/dicomguard (--no-tip to hide)",
         );
       }
+    }
+    return;
+  }
+
+  if (command === "dicomweb") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard dicomweb <file.json> [--scan-only] [-o <out.json>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--vault <vault.json>] [--vault-out <vault.json>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawJson = fs.readFileSync(abs, "utf-8");
+    const profile = (flags.profile as DicomProfile) ?? "basic";
+    const keepPrivate = Boolean(flags["keep-private"]);
+
+    if (flags["scan-only"]) {
+      const scanRes = scanDicomWebJson(rawJson, { profile, keepPrivate });
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const seedVault =
+      typeof flags.vault === "string"
+        ? (JSON.parse(fs.readFileSync(path.resolve(flags.vault), "utf-8")) as UidVaultData)
+        : undefined;
+    const res = deidentifyDicomWebJson(rawJson, {
+      profile,
+      secret: typeof flags.secret === "string" ? flags.secret : undefined,
+      keepPrivate,
+      vault: seedVault,
+    });
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${abs.replace(/\.json$/i, "")}.safe.json`;
+    writeTextOut(outPath, `${res.output}\n`);
+    if (typeof flags["vault-out"] === "string") {
+      writeTextOut(flags["vault-out"], `${JSON.stringify(res.vault, null, 2)}\n`);
+    }
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          { ...res, data: undefined, output: undefined, outputPath: outPath },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard dicomweb: datasets=${res.datasetCount}, score=${res.scoreBefore}->${res.scoreAfter}, modified=${res.modifiedTags}, removed=${res.removedTags}, remappedUIDs=${res.remappedUids} -> ${outPath}`,
+      );
     }
     return;
   }
