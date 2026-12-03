@@ -20,6 +20,7 @@ import {
   buildSampleGifti,
   buildSampleInterfileBytes,
   buildSampleInterfileText,
+  buildSampleIshneBytes,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleMrtrixBytes,
@@ -50,6 +51,7 @@ import {
   deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
+  deidentifyIshne,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyMrtrix,
@@ -72,6 +74,7 @@ import {
   inspectFdf,
   inspectGifti,
   inspectInterfile,
+  inspectIshne,
   inspectMetaImage,
   inspectMgh,
   inspectMrtrix,
@@ -100,6 +103,7 @@ import {
   isGiftiText,
   isInterfileBytes,
   isInterfileText,
+  isIshneBytes,
   isMetaImageBytes,
   isMghBytes,
   isMrtrixBytes,
@@ -130,6 +134,7 @@ import {
   scanFdf,
   scanGifti,
   scanInterfile,
+  scanIshne,
   scanMetaImage,
   scanMgh,
   scanMrtrix,
@@ -165,6 +170,7 @@ export {
   buildSampleGifti,
   buildSampleInterfileBytes,
   buildSampleInterfileText,
+  buildSampleIshneBytes,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleMrtrixBytes,
@@ -197,6 +203,7 @@ export {
   deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
+  deidentifyIshne,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyMrtrix,
@@ -219,6 +226,7 @@ export {
   inspectFdf,
   inspectGifti,
   inspectInterfile,
+  inspectIshne,
   inspectMetaImage,
   inspectMgh,
   inspectMrtrix,
@@ -247,6 +255,7 @@ export {
   isGiftiText,
   isInterfileBytes,
   isInterfileText,
+  isIshneBytes,
   isMetaImageBytes,
   isMghBytes,
   isMrtrixBytes,
@@ -276,6 +285,7 @@ export {
   scanFdf,
   scanGifti,
   scanInterfile,
+  scanIshne,
   scanMetaImage,
   scanMgh,
   scanMrtrix,
@@ -316,7 +326,8 @@ export interface BrowserDicomPreset {
     | "fdf"
     | "rda"
     | "bruker"
-    | "aecg";
+    | "aecg"
+    | "ishne";
   label: string;
   description: string;
 }
@@ -459,5 +470,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "HL7 v3 Annotated ECG (.aecg.xml)",
     description:
       "Synthetic HL7 aECG clinical trial XML with subject name/MRN/DOB, author, study OID root, MDC_ECG_LEAD_I & digitized waveform <digits>.",
+  },
+  {
+    id: "ishne",
+    label: "ISHNE 1.0 Holter ECG (.ecg)",
+    description:
+      "Synthetic ISHNE 1.0 binary Holter ECG with fixed 522-byte header (Subject name/ID/DOB, dates, Recorder, CRC-16) and 3-lead int16 waveforms.",
   },
 ];

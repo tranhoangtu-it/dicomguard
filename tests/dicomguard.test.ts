@@ -27,6 +27,7 @@ import {
   buildSampleGifti,
   buildSampleInterfileBytes,
   buildSampleInterfileText,
+  buildSampleIshneBytes,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleMrtrixBytes,
@@ -56,6 +57,7 @@ import {
   deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
+  deidentifyIshne,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyMrtrix,
@@ -85,6 +87,7 @@ import {
   inspectFdf,
   inspectGifti,
   inspectInterfile,
+  inspectIshne,
   inspectMetaImage,
   inspectMgh,
   inspectMrtrix,
@@ -112,6 +115,7 @@ import {
   isGiftiText,
   isInterfileBytes,
   isInterfileText,
+  isIshneBytes,
   isMetaImageBytes,
   isMghBytes,
   isMrtrixBytes,
@@ -140,6 +144,7 @@ import {
   scanFdf,
   scanGifti,
   scanInterfile,
+  scanIshne,
   scanMetaImage,
   scanMgh,
   scanMrtrix,
@@ -394,6 +399,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_rda",
       "dicomguard_bruker",
       "dicomguard_aecg",
+      "dicomguard_ishne",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -632,7 +638,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.27.0");
+    expect(APP_VERSION).toBe("0.28.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -885,7 +891,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(27);
+    expect(tools).toHaveLength(28);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2281,5 +2287,82 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBytes = new Uint8Array(fs.readFileSync(outAecg));
     expect(scanAecg(outBytes).score).toBe(100);
     expect(inspectAecg(outBytes).digitsCount).toBe(7);
+  });
+
+  it("inspects, scans, and de-identifies ISHNE 1.0 binary Holter ECG preserving waveforms & CRC-16 (v0.28.0)", () => {
+    const sampleBytes = buildSampleIshneBytes();
+    expect(isIshneBytes(sampleBytes)).toBe(true);
+
+    const hdr = inspectIshne(sampleBytes);
+    expect(hdr.format).toBe("ishne");
+    expect(hdr.headerCrcValid).toBe(true);
+    expect(hdr.nbLeads).toBe(3);
+    expect(hdr.samplingRateHz).toBe(200);
+    expect(hdr.subjectFirstName).toBe("Elena");
+    expect(hdr.subjectLastName).toBe("Vance");
+    expect(hdr.subjectId).toBe("HOLTER-MRN-193402");
+    expect(hdr.waveformBytes).toBe(128);
+
+    const initialScan = scanIshne(sampleBytes, "basic");
+    expect(initialScan.score).toBeLessThan(100);
+    expect(initialScan.findings.some((f) => f.field === "Subject_First_Name")).toBe(true);
+    expect(initialScan.findings.some((f) => f.field === "Subject_Last_Name")).toBe(true);
+    expect(initialScan.findings.some((f) => f.field === "Subject_ID")).toBe(true);
+    expect(initialScan.findings.some((f) => f.field === "Birth_Date")).toBe(true);
+
+    const cleaned = deidentifyIshne(sampleBytes, {
+      profile: "basic",
+      secret: "ishne-unit-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.gradeAfter).toBe("A+");
+    expect(cleaned.waveformPreserved).toBe(true);
+    expect(cleaned.waveformSha256).toBe(hdr.waveformSha256);
+    expect(cleaned.redactedFields).toBeGreaterThanOrEqual(8);
+
+    const cleanHdr = inspectIshne(cleaned.outputBytes);
+    expect(cleanHdr.headerCrcValid).toBe(true);
+    expect(cleanHdr.nbLeads).toBe(3);
+    expect(cleanHdr.samplingRateHz).toBe(200);
+    expect(cleanHdr.subjectFirstName).toBe("ANONYMOUS");
+    expect(cleanHdr.subjectLastName).toBe("[REDACTED]");
+    expect(cleanHdr.subjectId).toBe("SUBJ-REDACTED");
+    expect(cleanHdr.birthDate).toBe("1900-01-01");
+
+    // MCP dicomguard_ishne check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 128,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_ishne",
+        arguments: {
+          base64: bytesToBase64(sampleBytes),
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      waveformPreserved: boolean;
+      cleanBase64: string;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.waveformPreserved).toBe(true);
+    expect(scanIshne(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-ishne-");
+    const inEcg = path.join(tmpDir, "holter.ecg");
+    const outEcg = path.join(tmpDir, "holter.safe.ecg");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "ishne", "-o", inEcg]);
+    execFileSync(process.execPath, [cliPath, "ishne", inEcg, "-o", outEcg]);
+    const outBytes = new Uint8Array(fs.readFileSync(outEcg));
+    expect(scanIshne(outBytes).score).toBe(100);
+    expect(inspectIshne(outBytes).headerCrcValid).toBe(true);
+    expect(inspectIshne(outBytes).waveformSha256).toBe(hdr.waveformSha256);
   });
 });

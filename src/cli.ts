@@ -18,6 +18,7 @@ import {
   buildSampleFdfBytes,
   buildSampleGifti,
   buildSampleInterfileText,
+  buildSampleIshneBytes,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleMrtrixBytes,
@@ -42,6 +43,7 @@ import {
   deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
+  deidentifyIshne,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyMrtrix,
@@ -69,6 +71,7 @@ import {
   inspectFdf,
   inspectGifti,
   inspectInterfile,
+  inspectIshne,
   inspectMetaImage,
   inspectMgh,
   inspectMrtrix,
@@ -92,6 +95,7 @@ import {
   scanFdf,
   scanGifti,
   scanInterfile,
+  scanIshne,
   scanMetaImage,
   scanMgh,
   scanMrtrix,
@@ -142,16 +146,17 @@ Usage:
   dicomguard rda <file.rda>             Audit or de-identify Siemens MRS spectroscopy (.rda) headers + binary FID
   dicomguard bruker <subject|acqp>      Audit or de-identify Bruker ParaVision MRI JCAMP-DX parameter files
   dicomguard aecg <file.aecg.xml>       Audit or de-identify HL7 v3 Annotated ECG (aECG) XML waveforms
+  dicomguard ishne <file.ecg>           Audit or de-identify ISHNE 1.0 binary Holter ECG (.ecg) waveforms
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, ISHNE .ecg, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|ishne|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -294,6 +299,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "rda",
     "bruker",
     "aecg",
+    "ishne",
     "svs",
     "dicomdir",
     "sample",
@@ -525,6 +531,17 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes HL7 Annotated ECG XML sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "ishne") {
+      const bytes = buildSampleIshneBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample.ecg";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes ISHNE 1.0 Holter ECG binary sample -> ${resolved}`,
+      );
       return;
     }
     if (rawPreset === "svs-pathology") {
@@ -1782,6 +1799,56 @@ function main(): void {
       const hdr = inspectAecg(res.outputBytes);
       console.log(
         `dicomguard aecg: leads=${hdr.leadCodes.length}, digits=${hdr.digitsCount}, score=${res.scoreBefore}->${res.scoreAfter}, waveformPreserved=${res.waveformPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "ishne") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard ishne <file.ecg> [--scan-only] [-o <file.safe.ecg>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanIshne(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyIshne(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".ecg";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectIshne(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectIshne(res.outputBytes);
+      console.log(
+        `dicomguard ishne: leads=${hdr.nbLeads}, rate=${hdr.samplingRateHz}Hz, crcValid=${hdr.headerCrcValid}, score=${res.scoreBefore}->${res.scoreAfter}, waveformPreserved=${res.waveformPreserved} -> ${outPath}`,
       );
     }
     return;
