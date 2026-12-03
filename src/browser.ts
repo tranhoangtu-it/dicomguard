@@ -2,6 +2,7 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
+  buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionBytes,
   buildSampleBrainVisionText,
@@ -20,6 +21,7 @@ import {
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
   deidentifyDicom,
@@ -34,6 +36,7 @@ import {
   deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
+  inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
   inspectDicom,
@@ -47,6 +50,7 @@ import {
   inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
+  isAnalyze75Bytes,
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
@@ -65,6 +69,7 @@ import {
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
+  scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
   scanDicom,
@@ -88,6 +93,7 @@ export {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
+  buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionBytes,
   buildSampleBrainVisionText,
@@ -106,6 +112,7 @@ export {
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
   deidentifyDicom,
@@ -120,6 +127,7 @@ export {
   deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
+  inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
   inspectDicom,
@@ -133,6 +141,7 @@ export {
   inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
+  isAnalyze75Bytes,
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
@@ -151,6 +160,7 @@ export {
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
+  scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
   scanDicom,
@@ -185,7 +195,8 @@ export interface BrowserDicomPreset {
     | "dicomdir"
     | "brainvision"
     | "wfdb"
-    | "omexml";
+    | "omexml"
+    | "analyze";
   label: string;
   description: string;
 }
@@ -274,5 +285,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "OME-XML Microscopy (.ome.xml)",
     description:
       "Synthetic Open Microscopy Environment OME-XML with Experimenter PII, AcquisitionDate, clinical Description & XYZCT Pixels geometry.",
+  },
+  {
+    id: "analyze",
+    label: "Analyze 7.5 MRI (.hdr)",
+    description:
+      "Synthetic 348-byte Analyze 7.5 neuroimaging header with patient_id/exp_date/descrip/scannum PHI, dim[]/pixdim[] geometry & trailing voxel payload.",
   },
 ];

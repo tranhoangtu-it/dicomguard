@@ -1,3 +1,4 @@
+import { deidentifyAnalyze75, scanAnalyze75 } from "./analyze.js";
 import { deidentifyBidsSidecar, scanBidsSidecar } from "./bids.js";
 import { deidentifyBrainVision, scanBrainVision } from "./brainvision.js";
 import { assessBurnedInRisk } from "./burned-in.js";
@@ -18,7 +19,7 @@ import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.18.0";
+export const MCP_SERVER_VERSION = "0.19.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -318,6 +319,23 @@ const MCP_TOOLS = [
       required: ["xml"],
     },
   },
+  {
+    name: "dicomguard_analyze",
+    description:
+      "Inspect, scan, or de-identify a Base64-encoded Analyze 7.5 (.hdr) binary neuroimaging header while preserving dimensions, pixdim spacing, originator, and trailing payload SHA-256.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary .hdr payload" },
+        replacementDescrip: {
+          type: "string",
+          description: "Optional replacement marker for hist.descrip[80]",
+        },
+        scanOnly: { type: "boolean", description: "Audit only without modifying Analyze header" },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -440,6 +458,20 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             const res = deidentifyNifti1(bytes, {
               clearExtensions:
                 args.clearExtensions === undefined ? true : Boolean(args.clearExtensions),
+              replacementDescrip:
+                typeof args.replacementDescrip === "string" ? args.replacementDescrip : undefined,
+            });
+            data = {
+              ...res,
+              outputBytes: undefined,
+              cleanBase64: bytesToBase64(res.outputBytes),
+            };
+          }
+        } else if (toolName === "dicomguard_analyze") {
+          if (args.scanOnly) {
+            data = scanAnalyze75(bytes);
+          } else {
+            const res = deidentifyAnalyze75(bytes, {
               replacementDescrip:
                 typeof args.replacementDescrip === "string" ? args.replacementDescrip : undefined,
             });

@@ -6,6 +6,7 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
+  buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionText,
   buildSampleDicomBytes,
@@ -19,6 +20,7 @@ import {
   buildSampleOmeXmlText,
   buildSampleSvsBytes,
   buildSampleWfdbText,
+  deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
   deidentifyDicom,
@@ -39,6 +41,7 @@ import {
   formatDicomScanJunit,
   formatDicomScanMarkdown,
   formatDicomScanSarif,
+  inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
   inspectDicom,
@@ -52,6 +55,7 @@ import {
   inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
+  scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
   scanDicom,
@@ -97,16 +101,17 @@ Usage:
   dicomguard brainvision <file.vhdr>    Audit or de-identify BIDS-EEG BrainVision (.vhdr/.vmrk) headers & markers
   dicomguard wfdb <file.hea>            Audit or de-identify PhysioNet WFDB (.hea) waveform headers
   dicomguard omexml <file.ome.xml>      Audit or de-identify OME-XML microscopy metadata headers
+  dicomguard analyze <file.hdr>         Audit or de-identify Analyze 7.5 (.hdr) neuroimaging headers
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -240,6 +245,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "brainvision",
     "wfdb",
     "omexml",
+    "analyze",
     "svs",
     "dicomdir",
     "sample",
@@ -389,6 +395,15 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes EDF+ clinical EEG sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "analyze") {
+      const bytes = buildSampleAnalyze75Bytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample-brain.hdr";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(`Generated ${bytes.length} bytes Analyze 7.5 .hdr sample -> ${resolved}`);
       return;
     }
     if (rawPreset === "svs-pathology") {
@@ -1196,6 +1211,56 @@ function main(): void {
     } else {
       console.log(
         `dicomguard omexml: images=${res.headerAfter.imageCount}, dims=${res.headerAfter.sizeX}x${res.headerAfter.sizeY}x${res.headerAfter.sizeZ}, score=${res.scoreBefore}->${res.scoreAfter} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "analyze") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard analyze <file.hdr> [--scan-only] [-o <file.safe.hdr>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanAnalyze75(bytes);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyAnalyze75(bytes);
+    const ext = path.extname(abs) || ".hdr";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectAnalyze75(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectAnalyze75(res.outputBytes);
+      console.log(
+        `dicomguard analyze: dim=${hdr.dim.slice(1, 4).join("x")}, score=${res.scoreBefore}->${res.scoreAfter}, voxelPreserved=${res.voxelPayloadPreserved} -> ${outPath}`,
       );
     }
     return;
