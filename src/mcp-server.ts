@@ -13,11 +13,12 @@ import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
+import { deidentifyOmeXml, scanOmeXml } from "./omexml.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.17.0";
+export const MCP_SERVER_VERSION = "0.18.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -302,6 +303,21 @@ const MCP_TOOLS = [
       required: ["text"],
     },
   },
+  {
+    name: "dicomguard_omexml",
+    description:
+      "Scan or de-identify an Open Microscopy Environment OME-XML (.ome.xml) metadata payload while preserving <Pixels> dimensions, channels, and pixel types.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        xml: { type: "string", description: "OME-XML UTF-8 text content" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic date shifts" },
+        scanOnly: { type: "boolean", description: "Audit only without modifying OME-XML" },
+      },
+      required: ["xml"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -384,6 +400,15 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
               anonymizeFilenames: Boolean(args.anonymizeFilenames),
+            });
+      } else if (toolName === "dicomguard_omexml") {
+        const rawXml = String(args.xml ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        data = args.scanOnly
+          ? scanOmeXml(rawXml, profile)
+          : deidentifyOmeXml(rawXml, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
             });
       } else {
         const b64 = String(args.base64 ?? "");

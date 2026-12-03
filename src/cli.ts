@@ -16,6 +16,7 @@ import {
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleOmeXmlText,
   buildSampleSvsBytes,
   buildSampleWfdbText,
   deidentifyBidsSidecar,
@@ -30,6 +31,7 @@ import {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
   formatDicomBadgeMarkdown,
@@ -47,6 +49,7 @@ import {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
   scanBidsSidecar,
@@ -60,6 +63,7 @@ import {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanOmeXml,
   scanSvsTiff,
   scanWfdb,
 } from "./index.js";
@@ -92,16 +96,17 @@ Usage:
   dicomguard edf <file.edf>             Audit or de-identify EDF/EDF+/BDF (.edf/.bdf) clinical EEG/PSG waveforms
   dicomguard brainvision <file.vhdr>    Audit or de-identify BIDS-EEG BrainVision (.vhdr/.vmrk) headers & markers
   dicomguard wfdb <file.hea>            Audit or de-identify PhysioNet WFDB (.hea) waveform headers
+  dicomguard omexml <file.ome.xml>      Audit or de-identify OME-XML microscopy metadata headers
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -234,6 +239,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "edf",
     "brainvision",
     "wfdb",
+    "omexml",
     "svs",
     "dicomdir",
     "sample",
@@ -356,6 +362,16 @@ function main(): void {
       const resolved = path.resolve(outFile);
       writeTextOut(resolved, `${wfdbText}\n`);
       console.log(`Generated ${wfdbText.length} chars PhysioNet WFDB .hea sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "omexml") {
+      const omeText = buildSampleOmeXmlText();
+      const outFile = outputPath ?? positionals[0] ?? "sample.ome.xml";
+      const resolved = path.resolve(outFile);
+      writeTextOut(resolved, `${omeText}\n`);
+      console.log(
+        `Generated ${omeText.length} chars OME-XML microscopy metadata sample -> ${resolved}`,
+      );
       return;
     }
     if (rawPreset === "gifti-surface") {
@@ -1132,6 +1148,54 @@ function main(): void {
     } else {
       console.log(
         `dicomguard wfdb: record=${res.headerAfter.recordName}, signals=${res.headerAfter.numSignals}, fs=${res.headerAfter.samplingFrequencyHz}Hz, score=${res.scoreBefore}->${res.scoreAfter} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "omexml") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard omexml <file.ome.xml> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [-o <file.safe.ome.xml>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawXml = fs.readFileSync(abs, "utf-8");
+
+    if (flags["scan-only"]) {
+      const scanRes = scanOmeXml(rawXml, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyOmeXml(rawXml, { profile, secret });
+    const ext = path.extname(abs) || ".xml";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    writeTextOut(outPath, `${res.outputText}\n`);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputText: undefined,
+            outputPath: outPath,
+            header: inspectOmeXml(res.outputText),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard omexml: images=${res.headerAfter.imageCount}, dims=${res.headerAfter.sizeX}x${res.headerAfter.sizeY}x${res.headerAfter.sizeZ}, score=${res.scoreBefore}->${res.scoreAfter} -> ${outPath}`,
       );
     }
     return;

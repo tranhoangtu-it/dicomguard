@@ -20,6 +20,7 @@ import {
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleOmeXmlText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbText,
@@ -36,6 +37,7 @@ import {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
   deriveDicomUid,
@@ -55,6 +57,7 @@ import {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
   isBidsSidecarJson,
@@ -67,6 +70,7 @@ import {
   isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
+  isOmeXmlText,
   isSvsTiffBytes,
   isWfdbText,
   parseDicomPart10,
@@ -82,6 +86,7 @@ import {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanOmeXml,
   scanSvsTiff,
   scanWfdb,
   sha256HexBytes,
@@ -318,6 +323,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_dicomdir",
       "dicomguard_brainvision",
       "dicomguard_wfdb",
+      "dicomguard_omexml",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -556,7 +562,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.17.0");
+    expect(APP_VERSION).toBe("0.18.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -809,7 +815,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(17);
+    expect(tools).toHaveLength(18);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -1459,5 +1465,72 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outText = fs.readFileSync(outHea, "utf-8");
     expect(scanWfdb(outText, "basic").score).toBe(100);
     expect(inspectWfdb(outText).numSignals).toBe(4);
+  });
+
+  it("inspects, scans, and de-identifies OME-XML (.ome.xml) microscopy metadata (v0.18.0)", () => {
+    const sampleXml = buildSampleOmeXmlText();
+    expect(isOmeXmlText(sampleXml)).toBe(true);
+    expect(isOmeXmlText("<Patient/>")).toBe(false);
+
+    const inspected = inspectOmeXml(sampleXml);
+    expect(inspected.imageCount).toBe(1);
+    expect(inspected.experimenterCount).toBe(1);
+    expect(inspected.sizeX).toBe(1024);
+    expect(inspected.sizeZ).toBe(16);
+    expect(inspected.sizeC).toBe(3);
+
+    const initialScan = scanOmeXml(sampleXml, "basic");
+    expect(initialScan.findings.length).toBeGreaterThanOrEqual(7);
+    expect(initialScan.score).toBeLessThan(100);
+
+    const cleaned = deidentifyOmeXml(sampleXml, {
+      profile: "basic",
+      secret: "omexml-unit-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.dimensionsPreserved).toBe(true);
+    expect(cleaned.outputText).not.toContain("Elena");
+    expect(cleaned.outputText).not.toContain("Rostova");
+    expect(cleaned.outputText).not.toContain("MRN-884210");
+    expect(cleaned.outputText).toContain("1900-01-01T00:00:00Z");
+    expect(cleaned.outputText).toContain('DimensionOrder="XYCZT"');
+    expect(cleaned.outputText).toContain('Name="DAPI"');
+
+    const shifted = deidentifyOmeXml(sampleXml, {
+      profile: "retain-dates-shifted",
+      secret: "omexml-shift-key",
+    });
+    expect(shifted.headerAfter.acquisitionDates[0]).not.toBe("2025-04-12T14:22:09Z");
+    expect(shifted.headerAfter.acquisitionDates[0]).not.toBe("1900-01-01T00:00:00Z");
+
+    // MCP dicomguard_omexml check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 118,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_omexml",
+        arguments: {
+          xml: sampleXml,
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; dimensionsPreserved: boolean };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.dimensionsPreserved).toBe(true);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-omexml-");
+    const inXml = path.join(tmpDir, "slide.ome.xml");
+    const outXml = path.join(tmpDir, "slide.safe.ome.xml");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "omexml", "-o", inXml]);
+    execFileSync(process.execPath, [cliPath, "omexml", inXml, "-o", outXml]);
+    const outText = fs.readFileSync(outXml, "utf-8");
+    expect(scanOmeXml(outText, "basic").score).toBe(100);
+    expect(inspectOmeXml(outText).sizeX).toBe(1024);
   });
 });

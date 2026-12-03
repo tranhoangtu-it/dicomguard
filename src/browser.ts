@@ -13,6 +13,8 @@ import {
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleOmeXmlBytes,
+  buildSampleOmeXmlText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbBytes,
@@ -29,6 +31,7 @@ import {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
   inspectBidsSidecar,
@@ -41,6 +44,7 @@ import {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
   isBidsSidecarJson,
@@ -54,6 +58,8 @@ import {
   isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
+  isOmeXmlBytes,
+  isOmeXmlText,
   isSvsTiffBytes,
   isWfdbBytes,
   isWfdbText,
@@ -70,6 +76,7 @@ import {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanOmeXml,
   scanSvsTiff,
   scanWfdb,
   serializeSequenceItems,
@@ -92,6 +99,8 @@ export {
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleOmeXmlBytes,
+  buildSampleOmeXmlText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbBytes,
@@ -108,6 +117,7 @@ export {
   deidentifyMgh,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
   inspectBidsSidecar,
@@ -120,6 +130,7 @@ export {
   inspectMgh,
   inspectNifti1,
   inspectNrrd,
+  inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
   isBidsSidecarJson,
@@ -133,6 +144,8 @@ export {
   isMghBytes,
   isNifti1Bytes,
   isNrrdBytes,
+  isOmeXmlBytes,
+  isOmeXmlText,
   isSvsTiffBytes,
   isWfdbBytes,
   isWfdbText,
@@ -149,6 +162,7 @@ export {
   scanMgh,
   scanNifti1,
   scanNrrd,
+  scanOmeXml,
   scanSvsTiff,
   scanWfdb,
   serializeSequenceItems,
@@ -170,7 +184,8 @@ export interface BrowserDicomPreset {
     | "svs-pathology"
     | "dicomdir"
     | "brainvision"
-    | "wfdb";
+    | "wfdb"
+    | "omexml";
   label: string;
   description: string;
 }
@@ -253,5 +268,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "PhysioNet WFDB (.hea)",
     description:
       "Synthetic PhysioNet/MIT-BIH WFDB .hea waveform header with 4 signals (MLII, V5, ABP, PLETH), base_date & clinical # comments.",
+  },
+  {
+    id: "omexml",
+    label: "OME-XML Microscopy (.ome.xml)",
+    description:
+      "Synthetic Open Microscopy Environment OME-XML with Experimenter PII, AcquisitionDate, clinical Description & XYZCT Pixels geometry.",
   },
 ];
