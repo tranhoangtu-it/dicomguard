@@ -11,6 +11,8 @@ import {
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
+  buildSampleFdfBytes,
+  buildSampleFdfText,
   buildSampleGifti,
   buildSampleInterfileBytes,
   buildSampleInterfileText,
@@ -37,6 +39,7 @@ import {
   deidentifyDicomDir,
   deidentifyDicomWebJson,
   deidentifyEdf,
+  deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
   deidentifyMetaImage,
@@ -55,6 +58,7 @@ import {
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
+  inspectFdf,
   inspectGifti,
   inspectInterfile,
   inspectMetaImage,
@@ -75,6 +79,8 @@ import {
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
+  isFdfBytes,
+  isFdfText,
   isGiftiText,
   isInterfileBytes,
   isInterfileText,
@@ -101,6 +107,7 @@ import {
   scanDicomDir,
   scanDicomWebJson,
   scanEdf,
+  scanFdf,
   scanGifti,
   scanInterfile,
   scanMetaImage,
@@ -137,6 +144,8 @@ export {
   buildSampleMghBytes,
   buildSampleMrtrixBytes,
   buildSampleMrtrixText,
+  buildSampleFdfBytes,
+  buildSampleFdfText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleOmeXmlBytes,
@@ -156,6 +165,7 @@ export {
   deidentifyDicomDir,
   deidentifyDicomWebJson,
   deidentifyEdf,
+  deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
   deidentifyMetaImage,
@@ -174,6 +184,7 @@ export {
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
+  inspectFdf,
   inspectGifti,
   inspectInterfile,
   inspectMetaImage,
@@ -194,6 +205,8 @@ export {
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
+  isFdfBytes,
+  isFdfText,
   isGiftiText,
   isInterfileBytes,
   isInterfileText,
@@ -220,6 +233,7 @@ export {
   scanDicomDir,
   scanDicomWebJson,
   scanEdf,
+  scanFdf,
   scanGifti,
   scanInterfile,
   scanMetaImage,
@@ -256,7 +270,8 @@ export interface BrowserDicomPreset {
     | "afni"
     | "interfile"
     | "parrec"
-    | "mrtrix";
+    | "mrtrix"
+    | "fdf";
   label: string;
   description: string;
 }
@@ -375,5 +390,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "MRtrix3 Diffusion MRI (.mif)",
     description:
       "Synthetic MRtrix3 .mif diffusion header + binary voxels with PatientName/ID/DOB, command_history CLI paths, dw_scheme & file offset.",
+  },
+  {
+    id: "fdf",
+    label: "Varian/Agilent MRI (.fdf)",
+    description:
+      "Synthetic Varian/Agilent .fdf C-style MRI header + binary pixels with studyid, patient_name/ID, DOB, operator, TE/TR & matrix physics.",
   },
 ];

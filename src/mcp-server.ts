@@ -10,6 +10,7 @@ import { deidentifyDicomDir, scanDicomDir } from "./dicomdir.js";
 import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
 import { deidentifyEdf, scanEdf } from "./edf.js";
+import { deidentifyFdf, scanFdf } from "./fdf.js";
 import { deidentifyGifti, scanGifti } from "./gifti.js";
 import { deidentifyInterfile, scanInterfile } from "./interfile.js";
 import { deidentifyMgh, scanMgh } from "./mgh.js";
@@ -23,7 +24,7 @@ import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.23.0";
+export const MCP_SERVER_VERSION = "0.24.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -435,6 +436,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_fdf",
+    description:
+      "Inspect, scan, or de-identify a Varian/Agilent MRI .fdf C-style ASCII header + binary pixel file (Base64 or text) preserving rank, spatial_rank, matrix[], roi[], TE/TR, storage & trailing voxels.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded Varian .fdf bytes" },
+        text: { type: "string", description: "Optional ASCII Varian .fdf header text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic UID remapping & date shifts",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying Varian .fdf header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -600,6 +622,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanMrtrix(input, profile);
         } else {
           const res = deidentifyMrtrix(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_fdf") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanFdf(input, profile);
+        } else {
+          const res = deidentifyFdf(input, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });

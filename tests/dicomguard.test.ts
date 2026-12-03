@@ -18,6 +18,8 @@ import {
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleEncapsulatedDicomBytes,
+  buildSampleFdfBytes,
+  buildSampleFdfText,
   buildSampleGifti,
   buildSampleInterfileBytes,
   buildSampleInterfileText,
@@ -43,6 +45,7 @@ import {
   deidentifyDicomSeries,
   deidentifyDicomWebJson,
   deidentifyEdf,
+  deidentifyFdf,
   deidentifyGifti,
   deidentifyInterfile,
   deidentifyMetaImage,
@@ -68,6 +71,7 @@ import {
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
+  inspectFdf,
   inspectGifti,
   inspectInterfile,
   inspectMetaImage,
@@ -87,6 +91,8 @@ import {
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
+  isFdfBytes,
+  isFdfText,
   isGiftiText,
   isInterfileBytes,
   isInterfileText,
@@ -111,6 +117,7 @@ import {
   scanDicomDir,
   scanDicomWebJson,
   scanEdf,
+  scanFdf,
   scanGifti,
   scanInterfile,
   scanMetaImage,
@@ -362,6 +369,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_interfile",
       "dicomguard_parrec",
       "dicomguard_mrtrix",
+      "dicomguard_fdf",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -600,7 +608,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.23.0");
+    expect(APP_VERSION).toBe("0.24.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -853,7 +861,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(24);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -1930,5 +1938,84 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBytes = new Uint8Array(fs.readFileSync(outMif));
     expect(scanMrtrix(outBytes).score).toBe(100);
     expect(inspectMrtrix(outBytes).voxelSha256).toBe(hdr.voxelSha256);
+  });
+
+  it("inspects, scans, and de-identifies Varian .fdf MRI files preserving matrix, TE/TR & binary pixels (v0.24.0)", () => {
+    const sampleText = buildSampleFdfText();
+    expect(isFdfText(sampleText)).toBe(true);
+    const sampleBytes = buildSampleFdfBytes();
+    expect(isFdfBytes(sampleBytes)).toBe(true);
+
+    const hdr = inspectFdf(sampleBytes);
+    expect(hdr.format).toBe("fdf");
+    expect(hdr.rank).toBe(2);
+    expect(hdr.spatialRank).toBe("2dfov");
+    expect(hdr.matrix).toEqual([2, 2]);
+    expect(hdr.roi).toEqual([24, 24, 0.5]);
+    expect(hdr.bits).toBe(32);
+    expect(hdr.patientName).toBe("Vance, Elena");
+    expect(hdr.patientId).toBe("FDF-MRN-193402");
+    expect(hdr.voxelByteLength).toBe(16);
+
+    const initialScan = scanFdf(sampleBytes, "basic");
+    expect(initialScan.score).toBeLessThan(100);
+    expect(initialScan.findings.some((f) => f.key === "patient_name")).toBe(true);
+    expect(initialScan.findings.some((f) => f.key === "studyid")).toBe(true);
+    expect(initialScan.findings.some((f) => f.key === "operator")).toBe(true);
+
+    const cleaned = deidentifyFdf(sampleBytes, {
+      profile: "basic",
+      secret: "fdf-unit-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.gradeAfter).toBe("A+");
+    expect(cleaned.voxelsPreserved).toBe(true);
+    expect(cleaned.geometryPreserved).toBe(true);
+    expect(cleaned.remappedUids).toBeGreaterThanOrEqual(1);
+    expect(cleaned.redactedKeys).toBeGreaterThanOrEqual(6);
+
+    const cleanHdr = inspectFdf(cleaned.outputBytes);
+    expect(cleanHdr.voxelSha256).toBe(hdr.voxelSha256);
+    expect(cleanHdr.matrix).toEqual([2, 2]);
+    expect(cleanHdr.roi).toEqual([24, 24, 0.5]);
+    expect(cleanHdr.keyValues.dob).toBe("1900-01-01");
+    expect(cleanHdr.keyValues.studyid).toMatch(/^STUDY-\d+$/);
+
+    // MCP dicomguard_fdf check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 124,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_fdf",
+        arguments: {
+          base64: bytesToBase64(sampleBytes),
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      voxelsPreserved: boolean;
+      geometryPreserved: boolean;
+      cleanBase64: string;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.voxelsPreserved).toBe(true);
+    expect(mcpJson.geometryPreserved).toBe(true);
+    expect(scanFdf(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-fdf-");
+    const inFdf = path.join(tmpDir, "mri.fdf");
+    const outFdf = path.join(tmpDir, "mri.safe.fdf");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "fdf", "-o", inFdf]);
+    execFileSync(process.execPath, [cliPath, "fdf", inFdf, "-o", outFdf]);
+    const outBytes = new Uint8Array(fs.readFileSync(outFdf));
+    expect(scanFdf(outBytes).score).toBe(100);
+    expect(inspectFdf(outBytes).voxelSha256).toBe(hdr.voxelSha256);
   });
 });
