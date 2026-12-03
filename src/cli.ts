@@ -31,6 +31,7 @@ import {
   buildSampleRdaBytes,
   buildSampleStlBytes,
   buildSampleSvsBytes,
+  buildSampleTckBytes,
   buildSampleTrkBytes,
   buildSampleVtkBytes,
   buildSampleWfdbText,
@@ -61,6 +62,7 @@ import {
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
+  deidentifyTck,
   deidentifyTrkBytes,
   deidentifyVtk,
   deidentifyWfdb,
@@ -94,6 +96,7 @@ import {
   inspectRda,
   inspectStl,
   inspectSvsTiff,
+  inspectTck,
   inspectTrkBytes,
   inspectVtk,
   inspectWfdb,
@@ -123,6 +126,7 @@ import {
   scanRda,
   scanStl,
   scanSvsTiff,
+  scanTck,
   scanTrkBytes,
   scanVtk,
   scanWfdb,
@@ -330,6 +334,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "ply",
     "obj",
     "trk",
+    "tck",
     "svs",
     "dicomdir",
     "sample",
@@ -626,6 +631,17 @@ function main(): void {
       fs.writeFileSync(resolved, bytes);
       console.log(
         `Generated ${bytes.length} bytes TrackVis (.trk) tractography sample -> ${resolved}`,
+      );
+      return;
+    }
+    if (rawPreset === "tck") {
+      const bytes = buildSampleTckBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample.tck";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes MRtrix3 (.tck) streamline tractography sample -> ${resolved}`,
       );
       return;
     }
@@ -2184,6 +2200,56 @@ function main(): void {
       const hdr = inspectTrkBytes(res.outputBytes);
       console.log(
         `dicomguard trk: dim=${hdr.dim.join("x")}, streamlines=${hdr.nCount}, score=${res.scoreBefore}->${res.scoreAfter}, preserved=${res.streamlinesPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "tck") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard tck <file.tck> [--scan-only] [-o <file.safe.tck>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanTck(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyTck(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".tck";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectTck(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectTck(res.outputBytes);
+      console.log(
+        `dicomguard tck: datatype=${hdr.datatype}, count=${hdr.count}, score=${res.scoreBefore}->${res.scoreAfter}, preserved=${res.streamlinesPreserved} -> ${outPath}`,
       );
     }
     return;

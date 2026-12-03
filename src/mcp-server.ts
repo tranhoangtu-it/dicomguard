@@ -28,12 +28,13 @@ import { deidentifyPly, scanPly } from "./ply.js";
 import { deidentifyRda, scanRda } from "./rda.js";
 import { deidentifyStl, scanStl } from "./stl.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
+import { deidentifyTck, scanTck } from "./tck.js";
 import { deidentifyTrkBytes, scanTrkBytes } from "./trk.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyVtk, scanVtk } from "./vtk.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.33.0";
+export const MCP_SERVER_VERSION = "0.34.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -655,6 +656,27 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_tck",
+    description:
+      "Inspect, scan, or de-identify an MRtrix3 binary tractography (.tck) file while preserving datatype, track count, file offset, and binary streamline SHA-256.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded MRtrix3 .tck bytes" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic date shifting",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying .tck streamlines",
+        },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -1004,6 +1026,22 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanTrkBytes(bytes, profile);
         } else {
           const res = deidentifyTrkBytes(bytes, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_tck") {
+        const bytes = base64ToBytes(String(args.base64 ?? ""));
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanTck(bytes, profile);
+        } else {
+          const res = deidentifyTck(bytes, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });

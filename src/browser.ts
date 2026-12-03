@@ -41,6 +41,8 @@ import {
   buildSampleStlBytes,
   buildSampleStlText,
   buildSampleSvsBytes,
+  buildSampleTckBytes,
+  buildSampleTckText,
   buildSampleTrkBytes,
   buildSampleVtkBytes,
   buildSampleVtkText,
@@ -73,6 +75,7 @@ import {
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
+  deidentifyTck,
   deidentifyTrkBytes,
   deidentifyVtk,
   deidentifyWfdb,
@@ -101,6 +104,7 @@ import {
   inspectRda,
   inspectStl,
   inspectSvsTiff,
+  inspectTck,
   inspectTrkBytes,
   inspectVtk,
   inspectWfdb,
@@ -142,6 +146,8 @@ import {
   isRdaText,
   isStlBytes,
   isSvsTiffBytes,
+  isTckBytes,
+  isTckText,
   isTrkBytes,
   isVtkBytes,
   isVtkText,
@@ -175,6 +181,7 @@ import {
   scanRda,
   scanStl,
   scanSvsTiff,
+  scanTck,
   scanTrkBytes,
   scanVtk,
   scanWfdb,
@@ -393,7 +400,8 @@ export interface BrowserDicomPreset {
     | "stl"
     | "ply"
     | "obj"
-    | "trk";
+    | "trk"
+    | "tck";
   label: string;
   description: string;
 }
@@ -572,5 +580,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "TrackVis DTI Tractography (.trk)",
     description:
       "Synthetic 1000-byte TrackVis binary header + float32 diffusion tractography fibers with PatientName/ID/DOB/Age/Physician/Institution/SourceFile.",
+  },
+  {
+    id: "tck",
+    label: "MRtrix3 Binary Tractography (.tck)",
+    description:
+      "Synthetic MRtrix3 .tck streamline header + float32 tracks with PatientName/ID/DOB/ROI path, command_history & self-referential file offset.",
   },
 ];

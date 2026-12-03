@@ -47,6 +47,8 @@ import {
   buildSampleStlBytes,
   buildSampleStlText,
   buildSampleSvsBytes,
+  buildSampleTckBytes,
+  buildSampleTckText,
   buildSampleTrkBytes,
   buildSampleVtkBytes,
   buildSampleVtkText,
@@ -79,6 +81,7 @@ import {
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
+  deidentifyTck,
   deidentifyTrkBytes,
   deidentifyVtk,
   deidentifyWfdb,
@@ -114,6 +117,7 @@ import {
   inspectRda,
   inspectStl,
   inspectSvsTiff,
+  inspectTck,
   inspectTrkBytes,
   inspectVtk,
   inspectWfdb,
@@ -153,6 +157,8 @@ import {
   isRdaText,
   isStlBytes,
   isSvsTiffBytes,
+  isTckBytes,
+  isTckText,
   isTrkBytes,
   isVtkBytes,
   isVtkText,
@@ -185,6 +191,7 @@ import {
   scanRda,
   scanStl,
   scanSvsTiff,
+  scanTck,
   scanTrkBytes,
   scanVtk,
   scanWfdb,
@@ -438,6 +445,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_ply",
       "dicomguard_obj",
       "dicomguard_trk",
+      "dicomguard_tck",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -676,7 +684,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.33.0");
+    expect(APP_VERSION).toBe("0.34.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -926,10 +934,10 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP tools list (33 total including dicomguard_trk)
+    // MCP tools list (34 total including dicomguard_tck)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(33);
+    expect(tools).toHaveLength(34);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2903,5 +2911,114 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(scanTrkBytes(trkOutBytes).score).toBe(100);
     expect(inspectTrkBytes(trkOutBytes).streamlineSha256).toBe(hdr.streamlineSha256);
     expect(inspectTrkBytes(trkOutBytes).nCount).toBe(1);
+  });
+
+  it("v0.34.0 MRtrix3 binary tractography (.tck) de-identification, MCP tool, and CLI", () => {
+    const tckBytes = buildSampleTckBytes();
+    expect(isTckBytes(tckBytes)).toBe(true);
+    expect(isTckText(buildSampleTckText())).toBe(true);
+
+    const hdr = inspectTck(tckBytes);
+    expect(hdr.format).toBe("tck");
+    expect(hdr.datatype).toBe("Float32LE");
+    expect(hdr.count).toBe(1);
+    expect(hdr.totalCount).toBe(1);
+    expect(hdr.method).toBe("iFOD2");
+    expect(hdr.streamlineByteLength).toBe(48);
+
+    const beforeScan = scanTck(tckBytes, "basic");
+    expect(beforeScan.compliant).toBe(false);
+    expect(beforeScan.score).toBeLessThan(80);
+    expect(beforeScan.findings.some((f) => f.kind === "command-history")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.kind === "file-path")).toBe(true);
+
+    const clean = deidentifyTck(tckBytes, { profile: "basic", secret: "tck-test-key" });
+    expect(clean.scoreAfter).toBe(100);
+    expect(clean.gradeAfter).toBe("A+");
+    expect(clean.streamlinesPreserved).toBe(true);
+    expect(clean.geometryPreserved).toBe(true);
+    expect(clean.dataOffsetValid).toBe(true);
+    expect(clean.streamlineSha256).toBe(hdr.streamlineSha256);
+
+    const afterHdr = inspectTck(clean.outputBytes);
+    expect(afterHdr.patientName).toBe("ANONYMOUS");
+    expect(afterHdr.keyValues.patientbirthDate ?? afterHdr.keyValues.patientbirthdate).toBe(
+      "[REDACTED]",
+    );
+    expect(afterHdr.keyValues.studyinstanceuid).toMatch(/^2\.25\.\d+$/);
+    expect(afterHdr.streamlineOffset).toBe(afterHdr.headerByteLength);
+
+    // Idempotency
+    const second = deidentifyTck(clean.outputBytes, { profile: "basic", secret: "tck-test-key" });
+    expect(second.findings.length).toBe(0);
+    expect(second.streamlineSha256).toBe(hdr.streamlineSha256);
+
+    // retain-dates-shifted caps >89 DOB to 19000101 and shifts StudyDate
+    const shifted = deidentifyTck(tckBytes, {
+      profile: "retain-dates-shifted",
+      secret: "tck-shift-key",
+    });
+    const shiftedHdr = inspectTck(shifted.outputBytes);
+    expect(shifted.streamlinesPreserved).toBe(true);
+    expect(shiftedHdr.keyValues.patientbirthdate).toBe("19000101");
+    expect(shiftedHdr.studyDate).not.toBe("20250412");
+
+    // MCP dicomguard_tck tool (34th tool)
+    const mcpResp = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 340,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_tck",
+        arguments: {
+          base64: bytesToBase64(tckBytes),
+          profile: "basic",
+          secret: "mcp-tck",
+        },
+      },
+    });
+    const mcpParsed = JSON.parse(
+      (mcpResp?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      gradeAfter: string;
+      streamlinesPreserved: boolean;
+      dataOffsetValid: boolean;
+      streamlineSha256: string;
+    };
+    expect(mcpParsed.scoreAfter).toBe(100);
+    expect(mcpParsed.gradeAfter).toBe("A+");
+    expect(mcpParsed.streamlinesPreserved).toBe(true);
+    expect(mcpParsed.dataOffsetValid).toBe(true);
+    expect(mcpParsed.streamlineSha256).toBe(hdr.streamlineSha256);
+
+    // CLI E2E: sample --preset tck + tck --scan-only + tck -o
+    const tmpDir = makeTempDir("dg-tck-");
+    const cliPath = path.resolve("dist/cli.cjs");
+    const sampleTck = path.join(tmpDir, "cst.tck");
+    const outTck = path.join(tmpDir, "cst.safe.tck");
+
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "tck", "-o", sampleTck], {
+      encoding: "utf8",
+    });
+    expect(fs.existsSync(sampleTck)).toBe(true);
+
+    let scanExit = 0;
+    try {
+      execFileSync(process.execPath, [cliPath, "tck", sampleTck, "--scan-only"], {
+        encoding: "utf8",
+      });
+    } catch (err) {
+      scanExit = (err as { status?: number }).status ?? 0;
+    }
+    expect(scanExit).toBe(1);
+
+    execFileSync(process.execPath, [cliPath, "tck", sampleTck, "-o", outTck, "--json"], {
+      encoding: "utf8",
+    });
+    const tckOutBytes = new Uint8Array(fs.readFileSync(outTck));
+    expect(scanTck(tckOutBytes).score).toBe(100);
+    expect(inspectTck(tckOutBytes).streamlineSha256).toBe(hdr.streamlineSha256);
+    expect(inspectTck(tckOutBytes).count).toBe(1);
   });
 });
