@@ -6,6 +6,7 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   buildMultiDicomReport,
+  buildSampleAecgBytes,
   buildSampleAfniHeadText,
   buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
@@ -27,6 +28,7 @@ import {
   buildSampleRdaBytes,
   buildSampleSvsBytes,
   buildSampleWfdbText,
+  deidentifyAecg,
   deidentifyAfniHead,
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
@@ -55,6 +57,7 @@ import {
   formatDicomScanJunit,
   formatDicomScanMarkdown,
   formatDicomScanSarif,
+  inspectAecg,
   inspectAfniHead,
   inspectAnalyze75,
   inspectBidsSidecar,
@@ -76,6 +79,7 @@ import {
   inspectRda,
   inspectSvsTiff,
   inspectWfdb,
+  scanAecg,
   scanAfniHead,
   scanAnalyze75,
   scanBidsSidecar,
@@ -137,16 +141,17 @@ Usage:
   dicomguard fdf <file.fdf>             Audit or de-identify Varian/Agilent MRI (.fdf) headers + binary pixels
   dicomguard rda <file.rda>             Audit or de-identify Siemens MRS spectroscopy (.rda) headers + binary FID
   dicomguard bruker <subject|acqp>      Audit or de-identify Bruker ParaVision MRI JCAMP-DX parameter files
+  dicomguard aecg <file.aecg.xml>       Audit or de-identify HL7 v3 Annotated ECG (aECG) XML waveforms
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -288,6 +293,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "fdf",
     "rda",
     "bruker",
+    "aecg",
     "svs",
     "dicomdir",
     "sample",
@@ -510,6 +516,15 @@ function main(): void {
       console.log(
         `Generated ${bytes.length} bytes Bruker ParaVision JCAMP-DX sample -> ${resolved}`,
       );
+      return;
+    }
+    if (rawPreset === "aecg") {
+      const bytes = buildSampleAecgBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample.aecg.xml";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(`Generated ${bytes.length} bytes HL7 Annotated ECG XML sample -> ${resolved}`);
       return;
     }
     if (rawPreset === "svs-pathology") {
@@ -1717,6 +1732,56 @@ function main(): void {
       const hdr = inspectBruker(res.outputBytes);
       console.log(
         `dicomguard bruker: matrix=${hdr.matrix.join("x")}, score=${res.scoreBefore}->${res.scoreAfter}, physicsPreserved=${res.physicsPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "aecg") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard aecg <file.aecg.xml> [--scan-only] [-o <file.safe.xml>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanAecg(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyAecg(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".xml";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectAecg(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectAecg(res.outputBytes);
+      console.log(
+        `dicomguard aecg: leads=${hdr.leadCodes.length}, digits=${hdr.digitsCount}, score=${res.scoreBefore}->${res.scoreAfter}, waveformPreserved=${res.waveformPreserved} -> ${outPath}`,
       );
     }
     return;

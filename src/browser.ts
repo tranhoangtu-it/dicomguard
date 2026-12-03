@@ -2,6 +2,8 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
+  buildSampleAecgBytes,
+  buildSampleAecgText,
   buildSampleAfniHeadBytes,
   buildSampleAfniHeadText,
   buildSampleAnalyze75Bytes,
@@ -35,6 +37,7 @@ import {
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAecg,
   deidentifyAfniHead,
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
@@ -57,6 +60,7 @@ import {
   deidentifyRda,
   deidentifySvsTiff,
   deidentifyWfdb,
+  inspectAecg,
   inspectAfniHead,
   inspectAnalyze75,
   inspectBidsSidecar,
@@ -78,6 +82,8 @@ import {
   inspectRda,
   inspectSvsTiff,
   inspectWfdb,
+  isAecgBytes,
+  isAecgText,
   isAfniHeadBytes,
   isAfniHeadText,
   isAnalyze75Bytes,
@@ -111,6 +117,7 @@ import {
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
+  scanAecg,
   scanAfniHead,
   scanAnalyze75,
   scanBidsSidecar,
@@ -142,6 +149,8 @@ export {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
+  buildSampleAecgBytes,
+  buildSampleAecgText,
   buildSampleAfniHeadBytes,
   buildSampleAfniHeadText,
   buildSampleAnalyze75Bytes,
@@ -175,6 +184,7 @@ export {
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAecg,
   deidentifyAfniHead,
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
@@ -197,6 +207,7 @@ export {
   deidentifyRda,
   deidentifySvsTiff,
   deidentifyWfdb,
+  inspectAecg,
   inspectAfniHead,
   inspectAnalyze75,
   inspectBidsSidecar,
@@ -218,6 +229,8 @@ export {
   inspectRda,
   inspectSvsTiff,
   inspectWfdb,
+  isAecgBytes,
+  isAecgText,
   isAfniHeadBytes,
   isAfniHeadText,
   isAnalyze75Bytes,
@@ -272,6 +285,7 @@ export {
   scanParRec,
   scanRda,
   scanSvsTiff,
+  scanAecg,
   scanWfdb,
   serializeSequenceItems,
   toDicomWebJson,
@@ -301,7 +315,8 @@ export interface BrowserDicomPreset {
     | "mrtrix"
     | "fdf"
     | "rda"
-    | "bruker";
+    | "bruker"
+    | "aecg";
   label: string;
   description: string;
 }
@@ -438,5 +453,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Bruker ParaVision MRI (JCAMP-DX)",
     description:
       "Synthetic Bruker ParaVision MRI JCAMP-DX header (subject/acqp/visu_pars) with SUBJECT_id/name/dbirth, ACQ_operator, PVM_StudyUid, EchoTime & Matrix.",
+  },
+  {
+    id: "aecg",
+    label: "HL7 v3 Annotated ECG (.aecg.xml)",
+    description:
+      "Synthetic HL7 aECG clinical trial XML with subject name/MRN/DOB, author, study OID root, MDC_ECG_LEAD_I & digitized waveform <digits>.",
   },
 ];
