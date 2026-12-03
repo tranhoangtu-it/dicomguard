@@ -2,6 +2,7 @@ import { deidentifyAfniHead, scanAfniHead } from "./afni.js";
 import { deidentifyAnalyze75, scanAnalyze75 } from "./analyze.js";
 import { deidentifyBidsSidecar, scanBidsSidecar } from "./bids.js";
 import { deidentifyBrainVision, scanBrainVision } from "./brainvision.js";
+import { deidentifyBruker, scanBruker } from "./bruker.js";
 import { assessBurnedInRisk } from "./burned-in.js";
 import { base64ToBytes, bytesToBase64 } from "./crypto-lite.js";
 import { deidentifyDicom, inspectDicom, scanDicom } from "./deidentify.js";
@@ -25,7 +26,7 @@ import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.25.0";
+export const MCP_SERVER_VERSION = "0.26.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -479,6 +480,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_bruker",
+    description:
+      "Inspect, scan, or de-identify a Bruker ParaVision MRI JCAMP-DX parameter file (subject/acqp/method/visu_pars) preserving EchoTime, RepetitionTime, Matrix, Fov & SliceThick.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded Bruker JCAMP-DX bytes" },
+        text: { type: "string", description: "Optional ASCII Bruker JCAMP-DX text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic UID remapping & date shifts",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying Bruker JCAMP-DX header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -682,6 +704,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanRda(input, profile);
         } else {
           const res = deidentifyRda(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_bruker") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanBruker(input, profile);
+        } else {
+          const res = deidentifyBruker(input, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });

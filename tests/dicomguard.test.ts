@@ -14,6 +14,8 @@ import {
   buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionText,
+  buildSampleBrukerBytes,
+  buildSampleBrukerText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -42,6 +44,7 @@ import {
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
+  deidentifyBruker,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomSeries,
@@ -71,6 +74,7 @@ import {
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
+  inspectBruker,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -92,6 +96,8 @@ import {
   isAnalyze75Bytes,
   isBidsSidecarJson,
   isBrainVisionText,
+  isBrukerBytes,
+  isBrukerText,
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
@@ -119,6 +125,7 @@ import {
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
+  scanBruker,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -378,6 +385,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_mrtrix",
       "dicomguard_fdf",
       "dicomguard_rda",
+      "dicomguard_bruker",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -616,7 +624,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.25.0");
+    expect(APP_VERSION).toBe("0.26.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -869,7 +877,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(26);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2109,5 +2117,82 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBytes = new Uint8Array(fs.readFileSync(outRda));
     expect(scanRda(outBytes).score).toBe(100);
     expect(inspectRda(outBytes).fidSha256).toBe(hdr.fidSha256);
+  });
+
+  it("inspects, scans, and de-identifies Bruker ParaVision MRI JCAMP-DX files preserving physics (v0.26.0)", () => {
+    const sampleText = buildSampleBrukerText();
+    expect(isBrukerText(sampleText)).toBe(true);
+    const sampleBytes = buildSampleBrukerBytes();
+    expect(isBrukerBytes(sampleBytes)).toBe(true);
+
+    const hdr = inspectBruker(sampleBytes);
+    expect(hdr.format).toBe("bruker");
+    expect(hdr.echoTime).toBe(35);
+    expect(hdr.repetitionTime).toBe(2500);
+    expect(hdr.matrix).toEqual([128, 128]);
+    expect(hdr.fov).toEqual([25.6, 25.6]);
+    expect(hdr.sliceThickness).toBe(1.2);
+    expect(hdr.subjectName).toBe("Vance^Elena");
+    expect(hdr.subjectId).toBe("BRUKER-MRN-193402");
+
+    const initialScan = scanBruker(sampleBytes, "basic");
+    expect(initialScan.score).toBeLessThan(100);
+    expect(initialScan.findings.some((f) => f.key === "SUBJECT_name_string")).toBe(true);
+    expect(initialScan.findings.some((f) => f.key === "PVM_StudyUid")).toBe(true);
+    expect(initialScan.findings.some((f) => f.key === "ACQ_operator")).toBe(true);
+
+    const cleaned = deidentifyBruker(sampleBytes, {
+      profile: "basic",
+      secret: "bruker-unit-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.gradeAfter).toBe("A+");
+    expect(cleaned.physicsPreserved).toBe(true);
+    expect(cleaned.remappedUids).toBe(1);
+    expect(cleaned.redactedKeys).toBeGreaterThanOrEqual(7);
+
+    const cleanHdr = inspectBruker(cleaned.outputBytes);
+    expect(cleanHdr.echoTime).toBe(35);
+    expect(cleanHdr.repetitionTime).toBe(2500);
+    expect(cleanHdr.matrix).toEqual([128, 128]);
+    expect(cleanHdr.fov).toEqual([25.6, 25.6]);
+    expect(cleanHdr.subjectName).toBe("ANONYMOUS");
+    expect(cleanHdr.keyValues.subject_dbirth).toBe("19000101");
+    expect(cleanHdr.studyUid).toMatch(/^2\.25\.\d+$/);
+
+    // MCP dicomguard_bruker check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 126,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_bruker",
+        arguments: {
+          base64: bytesToBase64(sampleBytes),
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      physicsPreserved: boolean;
+      cleanBase64: string;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.physicsPreserved).toBe(true);
+    expect(scanBruker(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-bruker-");
+    const inBruker = path.join(tmpDir, "subject");
+    const outBruker = path.join(tmpDir, "subject.safe");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "bruker", "-o", inBruker]);
+    execFileSync(process.execPath, [cliPath, "bruker", inBruker, "-o", outBruker]);
+    const outBytes = new Uint8Array(fs.readFileSync(outBruker));
+    expect(scanBruker(outBytes).score).toBe(100);
+    expect(inspectBruker(outBytes).matrix).toEqual([128, 128]);
   });
 });

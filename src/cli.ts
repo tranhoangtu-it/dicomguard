@@ -10,6 +10,7 @@ import {
   buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionText,
+  buildSampleBrukerBytes,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -30,6 +31,7 @@ import {
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
+  deidentifyBruker,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomSeries,
@@ -57,6 +59,7 @@ import {
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
+  inspectBruker,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -77,6 +80,7 @@ import {
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
+  scanBruker,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -132,16 +136,17 @@ Usage:
   dicomguard mrtrix <file.mif>          Audit or de-identify MRtrix3 (.mif) diffusion MRI headers + binary voxels
   dicomguard fdf <file.fdf>             Audit or de-identify Varian/Agilent MRI (.fdf) headers + binary pixels
   dicomguard rda <file.rda>             Audit or de-identify Siemens MRS spectroscopy (.rda) headers + binary FID
+  dicomguard bruker <subject|acqp>      Audit or de-identify Bruker ParaVision MRI JCAMP-DX parameter files
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -282,6 +287,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "mrtrix",
     "fdf",
     "rda",
+    "bruker",
     "svs",
     "dicomdir",
     "sample",
@@ -493,6 +499,17 @@ function main(): void {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, bytes);
       console.log(`Generated ${bytes.length} bytes Siemens .rda MRS sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "bruker") {
+      const bytes = buildSampleBrukerBytes();
+      const outFile = outputPath ?? positionals[0] ?? "subject";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes Bruker ParaVision JCAMP-DX sample -> ${resolved}`,
+      );
       return;
     }
     if (rawPreset === "svs-pathology") {
@@ -1650,6 +1667,56 @@ function main(): void {
       const hdr = inspectRda(res.outputBytes);
       console.log(
         `dicomguard rda: nucleus=${hdr.nucleus}, vectorSize=${hdr.vectorSize}, score=${res.scoreBefore}->${res.scoreAfter}, fidPreserved=${res.fidPreserved}, offset=${hdr.fidOffset} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "bruker") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard bruker <subject|acqp|visu_pars> [--scan-only] [-o <file.safe>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanBruker(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyBruker(bytes, { profile, secret });
+    const ext = path.extname(abs);
+    const stem = ext ? abs.slice(0, abs.length - ext.length) : abs;
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectBruker(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectBruker(res.outputBytes);
+      console.log(
+        `dicomguard bruker: matrix=${hdr.matrix.join("x")}, score=${res.scoreBefore}->${res.scoreAfter}, physicsPreserved=${res.physicsPreserved} -> ${outPath}`,
       );
     }
     return;

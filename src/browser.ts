@@ -8,6 +8,8 @@ import {
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionBytes,
   buildSampleBrainVisionText,
+  buildSampleBrukerBytes,
+  buildSampleBrukerText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -37,6 +39,7 @@ import {
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
+  deidentifyBruker,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomWebJson,
@@ -58,6 +61,7 @@ import {
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
+  inspectBruker,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -80,6 +84,8 @@ import {
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
+  isBrukerBytes,
+  isBrukerText,
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
@@ -109,6 +115,7 @@ import {
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
+  scanBruker,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -141,6 +148,8 @@ export {
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionBytes,
   buildSampleBrainVisionText,
+  buildSampleBrukerBytes,
+  buildSampleBrukerText,
   buildSampleDicomBytes,
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
@@ -170,6 +179,7 @@ export {
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
+  deidentifyBruker,
   deidentifyDicom,
   deidentifyDicomDir,
   deidentifyDicomWebJson,
@@ -191,6 +201,7 @@ export {
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
+  inspectBruker,
   inspectDicom,
   inspectDicomDir,
   inspectEdf,
@@ -213,6 +224,8 @@ export {
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
+  isBrukerBytes,
+  isBrukerText,
   isDicomDirBytes,
   isDicomWebJson,
   isEdfBytes,
@@ -242,6 +255,7 @@ export {
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
+  scanBruker,
   scanDicom,
   scanDicomDir,
   scanDicomWebJson,
@@ -286,7 +300,8 @@ export interface BrowserDicomPreset {
     | "parrec"
     | "mrtrix"
     | "fdf"
-    | "rda";
+    | "rda"
+    | "bruker";
   label: string;
   description: string;
 }
@@ -417,5 +432,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Siemens MRS Spectroscopy (.rda)",
     description:
       "Synthetic Siemens .rda MRS spectroscopy header + float64 FID with PatientName/ID/DOB, StudyInstanceUID, Nucleus, MRFrequency, TR/TE & VectorSize.",
+  },
+  {
+    id: "bruker",
+    label: "Bruker ParaVision MRI (JCAMP-DX)",
+    description:
+      "Synthetic Bruker ParaVision MRI JCAMP-DX header (subject/acqp/visu_pars) with SUBJECT_id/name/dbirth, ACQ_operator, PVM_StudyUid, EchoTime & Matrix.",
   },
 ];
