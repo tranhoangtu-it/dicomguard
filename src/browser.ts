@@ -2,6 +2,8 @@ import {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
+  buildSampleAfniHeadBytes,
+  buildSampleAfniHeadText,
   buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionBytes,
@@ -21,6 +23,7 @@ import {
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAfniHead,
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
@@ -36,6 +39,7 @@ import {
   deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
+  inspectAfniHead,
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
@@ -50,6 +54,8 @@ import {
   inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
+  isAfniHeadBytes,
+  isAfniHeadText,
   isAnalyze75Bytes,
   isBidsSidecarJson,
   isBrainVisionBytes,
@@ -69,6 +75,7 @@ import {
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
+  scanAfniHead,
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
@@ -93,6 +100,8 @@ export {
   APP_VERSION,
   DICOM_CONFIDENTIALITY_RULES,
   assessBurnedInRisk,
+  buildSampleAfniHeadBytes,
+  buildSampleAfniHeadText,
   buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionBytes,
@@ -112,6 +121,7 @@ export {
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAfniHead,
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
@@ -127,6 +137,7 @@ export {
   deidentifyOmeXml,
   deidentifySvsTiff,
   deidentifyWfdb,
+  inspectAfniHead,
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
@@ -141,6 +152,8 @@ export {
   inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
+  isAfniHeadBytes,
+  isAfniHeadText,
   isAnalyze75Bytes,
   isBidsSidecarJson,
   isBrainVisionBytes,
@@ -160,6 +173,7 @@ export {
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
+  scanAfniHead,
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
@@ -196,7 +210,8 @@ export interface BrowserDicomPreset {
     | "brainvision"
     | "wfdb"
     | "omexml"
-    | "analyze";
+    | "analyze"
+    | "afni";
   label: string;
   description: string;
 }
@@ -291,5 +306,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Analyze 7.5 MRI (.hdr)",
     description:
       "Synthetic 348-byte Analyze 7.5 neuroimaging header with patient_id/exp_date/descrip/scannum PHI, dim[]/pixdim[] geometry & trailing voxel payload.",
+  },
+  {
+    id: "afni",
+    label: "AFNI Neuroimaging (.HEAD)",
+    description:
+      "Synthetic AFNI .HEAD 3D volume header with HISTORY_NOTE CLI paths, NOTE_NUMBER_001 clinical note, IDCODE_* & IJK_TO_DICOM_REAL geometry.",
   },
 ];

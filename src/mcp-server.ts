@@ -1,3 +1,4 @@
+import { deidentifyAfniHead, scanAfniHead } from "./afni.js";
 import { deidentifyAnalyze75, scanAnalyze75 } from "./analyze.js";
 import { deidentifyBidsSidecar, scanBidsSidecar } from "./bids.js";
 import { deidentifyBrainVision, scanBrainVision } from "./brainvision.js";
@@ -19,7 +20,7 @@ import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.19.0";
+export const MCP_SERVER_VERSION = "0.20.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -336,6 +337,29 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_afni",
+    description:
+      "Inspect, scan, or de-identify an AFNI (.HEAD) 3D/4D neuroimaging header (text or Base64) while preserving spatial geometry, DELTA, ORIGIN, IJK_TO_DICOM_REAL, and BRICK_* matrices.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "AFNI .HEAD UTF-8 header text content" },
+        base64: { type: "string", description: "Optional Base64-encoded AFNI .HEAD bytes" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic IDCODE remapping & date shifts",
+        },
+        stripHistory: { type: "boolean", description: "Scrub HISTORY_NOTE (default: true)" },
+        stripNotes: { type: "boolean", description: "Scrub NOTE_NUMBER_* notes (default: true)" },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying AFNI .HEAD header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -428,6 +452,27 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
             });
+      } else if (toolName === "dicomguard_afni") {
+        const input =
+          typeof args.text === "string" && args.text.length > 0
+            ? args.text
+            : base64ToBytes(String(args.base64 ?? ""));
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanAfniHead(input, profile);
+        } else {
+          const res = deidentifyAfniHead(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+            stripHistory: args.stripHistory === undefined ? true : Boolean(args.stripHistory),
+            stripNotes: args.stripNotes === undefined ? true : Boolean(args.stripNotes),
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
       } else {
         const b64 = String(args.base64 ?? "");
         const bytes = base64ToBytes(b64);

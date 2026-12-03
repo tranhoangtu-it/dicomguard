@@ -9,6 +9,8 @@ import {
   DICOM_CONFIDENTIALITY_RULES,
   base64ToBytes,
   buildMultiDicomReport,
+  buildSampleAfniHeadBytes,
+  buildSampleAfniHeadText,
   buildSampleAnalyze75Bytes,
   buildSampleBidsSidecarJson,
   buildSampleBrainVisionText,
@@ -26,6 +28,7 @@ import {
   buildSampleSvsBytes,
   buildSampleWfdbText,
   bytesToBase64,
+  deidentifyAfniHead,
   deidentifyAnalyze75,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
@@ -49,6 +52,7 @@ import {
   formatDicomScanMarkdown,
   formatDicomScanSarif,
   handleMcpRequest,
+  inspectAfniHead,
   inspectAnalyze75,
   inspectBidsSidecar,
   inspectBrainVision,
@@ -63,6 +67,8 @@ import {
   inspectOmeXml,
   inspectSvsTiff,
   inspectWfdb,
+  isAfniHeadBytes,
+  isAfniHeadText,
   isAnalyze75Bytes,
   isBidsSidecarJson,
   isBrainVisionText,
@@ -79,6 +85,7 @@ import {
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
+  scanAfniHead,
   scanAnalyze75,
   scanBidsSidecar,
   scanBrainVision,
@@ -330,6 +337,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_wfdb",
       "dicomguard_omexml",
       "dicomguard_analyze",
+      "dicomguard_afni",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -568,7 +576,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.19.0");
+    expect(APP_VERSION).toBe("0.20.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -821,7 +829,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(20);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -829,6 +837,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(tools.some((t) => t.name === "dicomguard_edf")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_svs")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_dicomdir")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_afni")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1604,5 +1613,75 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outBytes = new Uint8Array(fs.readFileSync(outHdr));
     expect(scanAnalyze75(outBytes).score).toBe(100);
     expect(inspectAnalyze75(outBytes).dim.slice(0, 4)).toEqual([3, 64, 64, 32]);
+  });
+
+  it("inspects, scans, and de-identifies AFNI (.HEAD) headers while preserving spatial geometry & BRICK attributes (v0.20.0)", () => {
+    const sampleText = buildSampleAfniHeadText();
+    const sampleBytes = buildSampleAfniHeadBytes();
+    expect(isAfniHeadText(sampleText)).toBe(true);
+    expect(isAfniHeadBytes(sampleBytes)).toBe(true);
+    expect(isAfniHeadBytes(buildSampleAnalyze75Bytes())).toBe(false);
+
+    const hdr = inspectAfniHead(sampleText);
+    expect(hdr.format).toBe("afni-head");
+    expect(hdr.dimensions).toEqual([64, 64, 32]);
+    expect(hdr.delta).toEqual([2, 2, 3]);
+    expect(hdr.origin).toEqual([-95.5, -112, -54]);
+    expect(hdr.hasIjkToDicomReal).toBe(true);
+    expect(hdr.noteCount).toBe(1);
+
+    const initialScan = scanAfniHead(sampleText);
+    expect(initialScan.findings.length).toBeGreaterThanOrEqual(7);
+    expect(initialScan.score).toBeLessThan(100);
+
+    const cleaned = deidentifyAfniHead(sampleText, {
+      profile: "retain-dates-shifted",
+      secret: "afni-secret-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.geometryPreserved).toBe(true);
+    expect(cleaned.remappedIdcodes).toBe(2);
+    expect(cleaned.clearedNotes).toBe(2);
+    expect(cleaned.outputText).not.toContain("drhouse");
+    expect(cleaned.outputText).not.toContain("MRN-88412");
+    expect(cleaned.outputText).not.toContain("Vance_Eleanor");
+    expect(cleaned.outputText).toContain("DG_SHIFTED_");
+
+    const cleanHdr = inspectAfniHead(cleaned.outputText);
+    expect(cleanHdr.dimensions).toEqual([64, 64, 32]);
+    expect(cleanHdr.delta).toEqual([2, 2, 3]);
+    expect(cleanHdr.origin).toEqual([-95.5, -112, -54]);
+    expect(cleanHdr.brickTypes).toEqual([1]);
+
+    // MCP dicomguard_afni check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 120,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_afni",
+        arguments: {
+          text: sampleText,
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; geometryPreserved: boolean; cleanBase64: string };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.geometryPreserved).toBe(true);
+    expect(scanAfniHead(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-afni-");
+    const inHead = path.join(tmpDir, "anat+orig.HEAD");
+    const outHead = path.join(tmpDir, "anat.safe+orig.HEAD");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "afni", "-o", inHead]);
+    execFileSync(process.execPath, [cliPath, "afni", inHead, "-o", outHead]);
+    const outText = fs.readFileSync(outHead, "utf-8");
+    expect(scanAfniHead(outText).score).toBe(100);
+    expect(inspectAfniHead(outText).dimensions).toEqual([64, 64, 32]);
   });
 });
