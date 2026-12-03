@@ -31,6 +31,8 @@ import {
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
   buildSampleParRecText,
+  buildSamplePlyBytes,
+  buildSamplePlyText,
   buildSampleRdaBytes,
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
@@ -63,6 +65,7 @@ import {
   deidentifyNrrd,
   deidentifyOmeXml,
   deidentifyParRec,
+  deidentifyPly,
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
@@ -88,6 +91,7 @@ import {
   inspectNrrd,
   inspectOmeXml,
   inspectParRec,
+  inspectPly,
   inspectRda,
   inspectStl,
   inspectSvsTiff,
@@ -123,6 +127,8 @@ import {
   isOmeXmlText,
   isParRecBytes,
   isParRecText,
+  isPlyBytes,
+  isPlyText,
   isRdaBytes,
   isRdaText,
   isStlBytes,
@@ -154,6 +160,7 @@ import {
   scanNrrd,
   scanOmeXml,
   scanParRec,
+  scanPly,
   scanRda,
   scanStl,
   scanSvsTiff,
@@ -197,6 +204,8 @@ export {
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
   buildSampleParRecText,
+  buildSamplePlyBytes,
+  buildSamplePlyText,
   buildSampleRdaBytes,
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
@@ -229,6 +238,7 @@ export {
   deidentifyNrrd,
   deidentifyOmeXml,
   deidentifyParRec,
+  deidentifyPly,
   deidentifyRda,
   deidentifySvsTiff,
   deidentifyStl,
@@ -254,6 +264,7 @@ export {
   inspectNrrd,
   inspectOmeXml,
   inspectParRec,
+  inspectPly,
   inspectRda,
   inspectSvsTiff,
   inspectStl,
@@ -288,6 +299,8 @@ export {
   isOmeXmlText,
   isParRecBytes,
   isParRecText,
+  isPlyBytes,
+  isPlyText,
   isRdaBytes,
   isRdaText,
   isSvsTiffBytes,
@@ -319,6 +332,7 @@ export {
   scanNrrd,
   scanOmeXml,
   scanParRec,
+  scanPly,
   scanRda,
   scanSvsTiff,
   scanAecg,
@@ -357,7 +371,8 @@ export interface BrowserDicomPreset {
     | "aecg"
     | "ishne"
     | "vtk"
-    | "stl";
+    | "stl"
+    | "ply";
   label: string;
   description: string;
 }
@@ -518,5 +533,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "STL 3D Surgical Mesh (.stl)",
     description:
       "Synthetic ASCII/Binary STL 3D-printed cranial implant mesh with solid/80-byte PHI header banner & clinical comments preserving 3D triangle facets bit-for-bit.",
+  },
+  {
+    id: "ply",
+    label: "Stanford PLY 3D Mesh (.ply)",
+    description:
+      "Synthetic Stanford PLY ASCII craniofacial surface mesh with comment/obj_info PatientName/ID/DOB/Age/Surgeon/Institution/Scanner preserving vertex & face geometry.",
   },
 ];

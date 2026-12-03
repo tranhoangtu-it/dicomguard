@@ -1,5 +1,5 @@
 export const APP_NAME = "dicomguard";
-export const APP_VERSION = "0.30.0";
+export const APP_VERSION = "0.31.0";
 
 export * from "./types.js";
 export * from "./crypto-lite.js";
@@ -21,6 +21,7 @@ export * from "./aecg.js";
 export * from "./ishne.js";
 export * from "./vtk.js";
 export * from "./stl.js";
+export * from "./ply.js";
 export * from "./burned-in.js";
 export * from "./sr-text.js";
 export * from "./deidentify.js";

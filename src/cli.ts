@@ -26,6 +26,7 @@ import {
   buildSampleNrrdBytes,
   buildSampleOmeXmlText,
   buildSampleParRecText,
+  buildSamplePlyBytes,
   buildSampleRdaBytes,
   buildSampleStlBytes,
   buildSampleSvsBytes,
@@ -53,6 +54,7 @@ import {
   deidentifyNrrd,
   deidentifyOmeXml,
   deidentifyParRec,
+  deidentifyPly,
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
@@ -83,6 +85,7 @@ import {
   inspectNrrd,
   inspectOmeXml,
   inspectParRec,
+  inspectPly,
   inspectRda,
   inspectStl,
   inspectSvsTiff,
@@ -109,6 +112,7 @@ import {
   scanNrrd,
   scanOmeXml,
   scanParRec,
+  scanPly,
   scanRda,
   scanStl,
   scanSvsTiff,
@@ -157,16 +161,17 @@ Usage:
   dicomguard ishne <file.ecg>           Audit or de-identify ISHNE 1.0 binary Holter ECG (.ecg) waveforms
   dicomguard vtk <file.vtk>             Audit or de-identify VTK Legacy ASCII (.vtk) medical surface & volume headers
   dicomguard stl <file.stl>             Audit or de-identify ASCII & Binary STL (.stl) 3D surgical meshes
+  dicomguard ply <file.ply>             Audit or de-identify Stanford PLY (.ply) 3D surgical/cranial surface meshes
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, ISHNE .ecg, VTK .vtk, STL .stl, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, ISHNE .ecg, VTK .vtk, STL .stl, PLY .ply, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|ishne|vtk|stl|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|ishne|vtk|stl|ply|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -312,6 +317,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "ishne",
     "vtk",
     "stl",
+    "ply",
     "svs",
     "dicomdir",
     "sample",
@@ -575,6 +581,17 @@ function main(): void {
       fs.writeFileSync(resolved, bytes);
       console.log(
         `Generated ${bytes.length} bytes ASCII STL 3D surgical mesh sample -> ${resolved}`,
+      );
+      return;
+    }
+    if (rawPreset === "ply") {
+      const bytes = buildSamplePlyBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample.ply";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes Stanford PLY 3D surgical mesh sample -> ${resolved}`,
       );
       return;
     }
@@ -1983,6 +2000,56 @@ function main(): void {
       const hdr = inspectStl(res.outputBytes);
       console.log(
         `dicomguard stl: encoding=${hdr.encoding}, triangles=${hdr.triangleCount}, score=${res.scoreBefore}->${res.scoreAfter}, meshPreserved=${res.meshPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "ply") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard ply <file.ply> [--scan-only] [-o <file.safe.ply>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanPly(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyPly(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".ply";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectPly(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectPly(res.outputBytes);
+      console.log(
+        `dicomguard ply: vertices=${hdr.vertexCount}, faces=${hdr.faceCount}, score=${res.scoreBefore}->${res.scoreAfter}, meshPreserved=${res.meshPreserved} -> ${outPath}`,
       );
     }
     return;

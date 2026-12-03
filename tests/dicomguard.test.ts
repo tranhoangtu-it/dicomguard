@@ -37,6 +37,8 @@ import {
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
   buildSampleParRecText,
+  buildSamplePlyBytes,
+  buildSamplePlyText,
   buildSampleRdaBytes,
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
@@ -69,6 +71,7 @@ import {
   deidentifyNrrd,
   deidentifyOmeXml,
   deidentifyParRec,
+  deidentifyPly,
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
@@ -101,6 +104,7 @@ import {
   inspectNrrd,
   inspectOmeXml,
   inspectParRec,
+  inspectPly,
   inspectRda,
   inspectStl,
   inspectSvsTiff,
@@ -134,6 +138,8 @@ import {
   isOmeXmlText,
   isParRecBytes,
   isParRecText,
+  isPlyBytes,
+  isPlyText,
   isRdaBytes,
   isRdaText,
   isStlBytes,
@@ -164,6 +170,7 @@ import {
   scanNrrd,
   scanOmeXml,
   scanParRec,
+  scanPly,
   scanRda,
   scanStl,
   scanSvsTiff,
@@ -416,6 +423,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_ishne",
       "dicomguard_vtk",
       "dicomguard_stl",
+      "dicomguard_ply",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -654,7 +662,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.30.0");
+    expect(APP_VERSION).toBe("0.31.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -907,7 +915,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(30);
+    expect(tools).toHaveLength(31);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2591,5 +2599,102 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(scanStl(outBytes).score).toBe(100);
     expect(inspectStl(outBytes).meshSha256).toBe(asciiHdr.meshSha256);
     expect(inspectStl(outBytes).triangleCount).toBe(1);
+  });
+
+  it("v0.31.0 Stanford PLY 3D surgical mesh de-identification, MCP tool, and CLI", () => {
+    const plyText = buildSamplePlyText();
+    const plyBytes = buildSamplePlyBytes();
+    expect(isPlyText(plyText)).toBe(true);
+    expect(isPlyBytes(plyBytes)).toBe(true);
+    expect(isPlyText("not-a-ply\n")).toBe(false);
+
+    const hdr = inspectPly(plyBytes);
+    expect(hdr.format).toBe("ply");
+    expect(hdr.plyFormat).toBe("ascii 1.0");
+    expect(hdr.vertexCount).toBe(3);
+    expect(hdr.faceCount).toBe(1);
+    expect(hdr.metadataKeys.PatientName).toBe("Elena Vance");
+
+    const beforeScan = scanPly(plyBytes);
+    expect(beforeScan.compliant).toBe(false);
+    expect(beforeScan.findings.some((f) => f.field === "HeaderComment")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.field === "PatientAge")).toBe(true);
+
+    const cleanBasic = deidentifyPly(plyBytes, { profile: "basic", secret: "ply-test" });
+    expect(cleanBasic.scoreAfter).toBe(100);
+    expect(cleanBasic.gradeAfter).toBe("A+");
+    expect(cleanBasic.meshPreserved).toBe(true);
+    expect(cleanBasic.meshSha256).toBe(hdr.meshSha256);
+    expect(cleanBasic.outputText).not.toContain("Elena");
+    expect(cleanBasic.outputText).not.toContain("PLY-MRN-193402");
+    expect(cleanBasic.outputText).toContain("comment PatientAge: 90+");
+    expect(cleanBasic.outputText).toContain("element vertex 3");
+
+    const shifted = deidentifyPly(plyBytes, {
+      profile: "retain-dates-shifted",
+      secret: "ply-shift-key",
+    });
+    expect(shifted.scoreAfter).toBeGreaterThan(beforeScan.score);
+    expect(shifted.meshPreserved).toBe(true);
+    expect(inspectPly(shifted.outputBytes).metadataKeys.StudyDate).not.toBe("20250314");
+
+    // MCP dicomguard_ply tool (31st tool)
+    const mcpResp = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 310,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_ply",
+        arguments: {
+          text: plyText,
+          profile: "basic",
+          secret: "mcp-ply",
+        },
+      },
+    });
+    const mcpParsed = JSON.parse(
+      (mcpResp?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      gradeAfter: string;
+      meshPreserved: boolean;
+      meshSha256: string;
+      outputText: string;
+      cleanBase64: string;
+    };
+    expect(mcpParsed.scoreAfter).toBe(100);
+    expect(mcpParsed.gradeAfter).toBe("A+");
+    expect(mcpParsed.meshPreserved).toBe(true);
+    expect(mcpParsed.meshSha256).toBe(hdr.meshSha256);
+    expect(mcpParsed.outputText).not.toContain("Elena");
+
+    // CLI E2E: sample --preset ply + ply --scan-only + ply -o
+    const tmpDir = makeTempDir("dg-ply-");
+    const cliPath = path.resolve("dist/cli.cjs");
+    const samplePly = path.join(tmpDir, "mesh.ply");
+    const outPly = path.join(tmpDir, "mesh.safe.ply");
+
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "ply", "-o", samplePly], {
+      encoding: "utf8",
+    });
+    expect(fs.existsSync(samplePly)).toBe(true);
+
+    let scanExit = 0;
+    try {
+      execFileSync(process.execPath, [cliPath, "ply", samplePly, "--scan-only"], {
+        encoding: "utf8",
+      });
+    } catch (err) {
+      scanExit = (err as { status?: number }).status ?? 0;
+    }
+    expect(scanExit).toBe(1);
+
+    execFileSync(process.execPath, [cliPath, "ply", samplePly, "-o", outPly, "--json"], {
+      encoding: "utf8",
+    });
+    const plyOutBytes = new Uint8Array(fs.readFileSync(outPly));
+    expect(scanPly(plyOutBytes).score).toBe(100);
+    expect(inspectPly(plyOutBytes).meshSha256).toBe(hdr.meshSha256);
+    expect(inspectPly(plyOutBytes).vertexCount).toBe(3);
   });
 });
