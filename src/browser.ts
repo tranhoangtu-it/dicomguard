@@ -27,6 +27,8 @@ import {
   buildSampleMrtrixText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleObjBytes,
+  buildSampleObjText,
   buildSampleOmeXmlBytes,
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
@@ -63,6 +65,7 @@ import {
   deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyObjBytes,
   deidentifyOmeXml,
   deidentifyParRec,
   deidentifyPly,
@@ -89,6 +92,7 @@ import {
   inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
+  inspectObjBytes,
   inspectOmeXml,
   inspectParRec,
   inspectPly,
@@ -123,6 +127,8 @@ import {
   isMrtrixText,
   isNifti1Bytes,
   isNrrdBytes,
+  isObjBytes,
+  isObjText,
   isOmeXmlBytes,
   isOmeXmlText,
   isParRecBytes,
@@ -158,6 +164,7 @@ import {
   scanMrtrix,
   scanNifti1,
   scanNrrd,
+  scanObjBytes,
   scanOmeXml,
   scanParRec,
   scanPly,
@@ -200,6 +207,8 @@ export {
   buildSampleFdfText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleObjBytes,
+  buildSampleObjText,
   buildSampleOmeXmlBytes,
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
@@ -236,6 +245,7 @@ export {
   deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyObjBytes,
   deidentifyOmeXml,
   deidentifyParRec,
   deidentifyPly,
@@ -262,6 +272,7 @@ export {
   inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
+  inspectObjBytes,
   inspectOmeXml,
   inspectParRec,
   inspectPly,
@@ -295,6 +306,8 @@ export {
   isMrtrixText,
   isNifti1Bytes,
   isNrrdBytes,
+  isObjBytes,
+  isObjText,
   isOmeXmlBytes,
   isOmeXmlText,
   isParRecBytes,
@@ -330,6 +343,7 @@ export {
   scanMrtrix,
   scanNifti1,
   scanNrrd,
+  scanObjBytes,
   scanOmeXml,
   scanParRec,
   scanPly,
@@ -372,7 +386,8 @@ export interface BrowserDicomPreset {
     | "ishne"
     | "vtk"
     | "stl"
-    | "ply";
+    | "ply"
+    | "obj";
   label: string;
   description: string;
 }
@@ -539,5 +554,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Stanford PLY 3D Mesh (.ply)",
     description:
       "Synthetic Stanford PLY ASCII craniofacial surface mesh with comment/obj_info PatientName/ID/DOB/Age/Surgeon/Institution/Scanner preserving vertex & face geometry.",
+  },
+  {
+    id: "obj",
+    label: "Wavefront OBJ 3D Mesh (.obj)",
+    description:
+      "Synthetic Wavefront OBJ craniofacial surgical mesh with # clinical PHI comments, object names & workstation mtllib paths preserving vertices & faces.",
   },
 ];

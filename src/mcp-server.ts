@@ -21,6 +21,7 @@ import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyMrtrix, scanMrtrix } from "./mrtrix.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
+import { deidentifyObjBytes, scanObjBytes } from "./obj.js";
 import { deidentifyOmeXml, scanOmeXml } from "./omexml.js";
 import { deidentifyParRec, scanParRec } from "./parrec.js";
 import { deidentifyPly, scanPly } from "./ply.js";
@@ -31,7 +32,7 @@ import type { DicomProfile } from "./types.js";
 import { deidentifyVtk, scanVtk } from "./vtk.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.31.0";
+export const MCP_SERVER_VERSION = "0.32.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -611,6 +612,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_obj",
+    description:
+      "Inspect, scan, or de-identify a Wavefront OBJ (.obj) 3D surgical/cranial surface mesh while preserving vertices, normals, faces, and geometry SHA-256.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded Wavefront OBJ .obj bytes" },
+        text: { type: "string", description: "Optional Wavefront OBJ .obj ASCII text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic date shifting",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying OBJ mesh",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -925,6 +947,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanPly(input, profile);
         } else {
           const res = deidentifyPly(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_obj") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanObjBytes(input, profile);
+        } else {
+          const res = deidentifyObjBytes(input, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });

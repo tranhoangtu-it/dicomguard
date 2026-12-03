@@ -34,6 +34,8 @@ import {
   buildSampleMrtrixText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
+  buildSampleObjBytes,
+  buildSampleObjText,
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
   buildSampleParRecText,
@@ -69,6 +71,7 @@ import {
   deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
+  deidentifyObjBytes,
   deidentifyOmeXml,
   deidentifyParRec,
   deidentifyPly,
@@ -102,6 +105,7 @@ import {
   inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
+  inspectObjBytes,
   inspectOmeXml,
   inspectParRec,
   inspectPly,
@@ -135,6 +139,8 @@ import {
   isMrtrixText,
   isNifti1Bytes,
   isNrrdBytes,
+  isObjBytes,
+  isObjText,
   isOmeXmlText,
   isParRecBytes,
   isParRecText,
@@ -168,6 +174,7 @@ import {
   scanMrtrix,
   scanNifti1,
   scanNrrd,
+  scanObjBytes,
   scanOmeXml,
   scanParRec,
   scanPly,
@@ -424,6 +431,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_vtk",
       "dicomguard_stl",
       "dicomguard_ply",
+      "dicomguard_obj",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -662,7 +670,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.31.0");
+    expect(APP_VERSION).toBe("0.32.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -912,10 +920,10 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(postInspect.keyValues.StudyDate).not.toBe("20260514");
     expect(postInspect.keyValues.StudyInstanceUID).toMatch(/^2\.25\.\d+$/);
 
-    // MCP tools list (15 total including dicomguard_dicomdir)
+    // MCP tools list (32 total including dicomguard_obj)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(31);
+    expect(tools).toHaveLength(32);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2696,5 +2704,105 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(scanPly(plyOutBytes).score).toBe(100);
     expect(inspectPly(plyOutBytes).meshSha256).toBe(hdr.meshSha256);
     expect(inspectPly(plyOutBytes).vertexCount).toBe(3);
+  });
+
+  it("v0.32.0 Wavefront OBJ 3D surgical mesh de-identification, MCP tool, and CLI", () => {
+    const objText = buildSampleObjText();
+    const objBytes = buildSampleObjBytes();
+    expect(isObjText(objText)).toBe(true);
+    expect(isObjBytes(objBytes)).toBe(true);
+    expect(isObjText("not-an-obj\n")).toBe(false);
+
+    const hdr = inspectObjBytes(objBytes);
+    expect(hdr.format).toBe("obj");
+    expect(hdr.vertexCount).toBe(4);
+    expect(hdr.normalCount).toBe(1);
+    expect(hdr.faceCount).toBe(2);
+    expect(hdr.metadataKeys.PatientName).toBe("Elena Vance");
+    expect(hdr.objectNames).toEqual(["Patient_Elena_Vance_Cranium"]);
+
+    const beforeScan = scanObjBytes(objBytes);
+    expect(beforeScan.compliant).toBe(false);
+    expect(beforeScan.findings.some((f) => f.field === "ObjectName")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.field === "mtllib")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.field === "PatientAge")).toBe(true);
+
+    const cleanBasic = deidentifyObjBytes(objBytes, { profile: "basic", secret: "obj-test" });
+    expect(cleanBasic.scoreAfter).toBe(100);
+    expect(cleanBasic.gradeAfter).toBe("A+");
+    expect(cleanBasic.meshPreserved).toBe(true);
+    expect(cleanBasic.meshSha256).toBe(hdr.meshSha256);
+    expect(cleanBasic.outputText).not.toContain("Elena");
+    expect(cleanBasic.outputText).not.toContain("OBJ-MRN-193402");
+    expect(cleanBasic.outputText).not.toContain("C:\\Users\\mbell");
+    expect(cleanBasic.outputText).toContain("# PatientAge: 90+");
+    expect(cleanBasic.outputText).toContain("v 12.5000 0.0000 0.0000");
+
+    const shifted = deidentifyObjBytes(objBytes, {
+      profile: "retain-dates-shifted",
+      secret: "obj-shift-key",
+    });
+    expect(shifted.scoreAfter).toBeGreaterThan(beforeScan.score);
+    expect(shifted.meshPreserved).toBe(true);
+    expect(inspectObjBytes(shifted.outputBytes).metadataKeys.StudyDate).not.toBe("20250412");
+
+    // MCP dicomguard_obj tool (32nd tool)
+    const mcpResp = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 320,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_obj",
+        arguments: {
+          text: objText,
+          profile: "basic",
+          secret: "mcp-obj",
+        },
+      },
+    });
+    const mcpParsed = JSON.parse(
+      (mcpResp?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      gradeAfter: string;
+      meshPreserved: boolean;
+      meshSha256: string;
+      outputText: string;
+      cleanBase64: string;
+    };
+    expect(mcpParsed.scoreAfter).toBe(100);
+    expect(mcpParsed.gradeAfter).toBe("A+");
+    expect(mcpParsed.meshPreserved).toBe(true);
+    expect(mcpParsed.meshSha256).toBe(hdr.meshSha256);
+    expect(mcpParsed.outputText).not.toContain("Elena");
+
+    // CLI E2E: sample --preset obj + obj --scan-only + obj -o
+    const tmpDir = makeTempDir("dg-obj-");
+    const cliPath = path.resolve("dist/cli.cjs");
+    const sampleObj = path.join(tmpDir, "mesh.obj");
+    const outObj = path.join(tmpDir, "mesh.safe.obj");
+
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "obj", "-o", sampleObj], {
+      encoding: "utf8",
+    });
+    expect(fs.existsSync(sampleObj)).toBe(true);
+
+    let scanExit = 0;
+    try {
+      execFileSync(process.execPath, [cliPath, "obj", sampleObj, "--scan-only"], {
+        encoding: "utf8",
+      });
+    } catch (err) {
+      scanExit = (err as { status?: number }).status ?? 0;
+    }
+    expect(scanExit).toBe(1);
+
+    execFileSync(process.execPath, [cliPath, "obj", sampleObj, "-o", outObj, "--json"], {
+      encoding: "utf8",
+    });
+    const objOutBytes = new Uint8Array(fs.readFileSync(outObj));
+    expect(scanObjBytes(objOutBytes).score).toBe(100);
+    expect(inspectObjBytes(objOutBytes).meshSha256).toBe(hdr.meshSha256);
+    expect(inspectObjBytes(objOutBytes).vertexCount).toBe(4);
   });
 });
