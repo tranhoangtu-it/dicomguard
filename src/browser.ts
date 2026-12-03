@@ -34,6 +34,8 @@ import {
   buildSampleRdaBytes,
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
+  buildSampleStlBytes,
+  buildSampleStlText,
   buildSampleSvsBytes,
   buildSampleVtkBytes,
   buildSampleVtkText,
@@ -62,6 +64,7 @@ import {
   deidentifyOmeXml,
   deidentifyParRec,
   deidentifyRda,
+  deidentifyStl,
   deidentifySvsTiff,
   deidentifyVtk,
   deidentifyWfdb,
@@ -86,6 +89,7 @@ import {
   inspectOmeXml,
   inspectParRec,
   inspectRda,
+  inspectStl,
   inspectSvsTiff,
   inspectVtk,
   inspectWfdb,
@@ -94,6 +98,7 @@ import {
   isAfniHeadBytes,
   isAfniHeadText,
   isAnalyze75Bytes,
+  isAsciiStlText,
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
@@ -120,6 +125,7 @@ import {
   isParRecText,
   isRdaBytes,
   isRdaText,
+  isStlBytes,
   isSvsTiffBytes,
   isVtkBytes,
   isVtkText,
@@ -149,6 +155,7 @@ import {
   scanOmeXml,
   scanParRec,
   scanRda,
+  scanStl,
   scanSvsTiff,
   scanVtk,
   scanWfdb,
@@ -194,6 +201,8 @@ export {
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleStlBytes,
+  buildSampleStlText,
   buildSampleVtkBytes,
   buildSampleVtkText,
   buildSampleWfdbBytes,
@@ -222,6 +231,7 @@ export {
   deidentifyParRec,
   deidentifyRda,
   deidentifySvsTiff,
+  deidentifyStl,
   deidentifyVtk,
   deidentifyWfdb,
   inspectAecg,
@@ -246,6 +256,7 @@ export {
   inspectParRec,
   inspectRda,
   inspectSvsTiff,
+  inspectStl,
   inspectVtk,
   inspectWfdb,
   isAecgBytes,
@@ -280,6 +291,8 @@ export {
   isRdaBytes,
   isRdaText,
   isSvsTiffBytes,
+  isAsciiStlText,
+  isStlBytes,
   isVtkBytes,
   isVtkText,
   isWfdbBytes,
@@ -309,6 +322,7 @@ export {
   scanRda,
   scanSvsTiff,
   scanAecg,
+  scanStl,
   scanVtk,
   scanWfdb,
   serializeSequenceItems,
@@ -342,7 +356,8 @@ export interface BrowserDicomPreset {
     | "bruker"
     | "aecg"
     | "ishne"
-    | "vtk";
+    | "vtk"
+    | "stl";
   label: string;
   description: string;
 }
@@ -497,5 +512,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "VTK Legacy ASCII Surface (.vtk)",
     description:
       "Synthetic VTK Legacy ASCII cardiac CT PolyData mesh with title line & comment PatientName/ID/DOB/StudyDate/Age/Physician/Institution/Station and preserved 3D POINTS/POLYGONS.",
+  },
+  {
+    id: "stl",
+    label: "STL 3D Surgical Mesh (.stl)",
+    description:
+      "Synthetic ASCII/Binary STL 3D-printed cranial implant mesh with solid/80-byte PHI header banner & clinical comments preserving 3D triangle facets bit-for-bit.",
   },
 ];

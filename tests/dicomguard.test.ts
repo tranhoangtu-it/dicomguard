@@ -40,6 +40,8 @@ import {
   buildSampleRdaBytes,
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
+  buildSampleStlBytes,
+  buildSampleStlText,
   buildSampleSvsBytes,
   buildSampleVtkBytes,
   buildSampleVtkText,
@@ -68,6 +70,7 @@ import {
   deidentifyOmeXml,
   deidentifyParRec,
   deidentifyRda,
+  deidentifyStl,
   deidentifySvsTiff,
   deidentifyVtk,
   deidentifyWfdb,
@@ -99,6 +102,7 @@ import {
   inspectOmeXml,
   inspectParRec,
   inspectRda,
+  inspectStl,
   inspectSvsTiff,
   inspectVtk,
   inspectWfdb,
@@ -107,6 +111,7 @@ import {
   isAfniHeadBytes,
   isAfniHeadText,
   isAnalyze75Bytes,
+  isAsciiStlText,
   isBidsSidecarJson,
   isBrainVisionText,
   isBrukerBytes,
@@ -131,6 +136,7 @@ import {
   isParRecText,
   isRdaBytes,
   isRdaText,
+  isStlBytes,
   isSvsTiffBytes,
   isVtkBytes,
   isVtkText,
@@ -159,6 +165,7 @@ import {
   scanOmeXml,
   scanParRec,
   scanRda,
+  scanStl,
   scanSvsTiff,
   scanVtk,
   scanWfdb,
@@ -408,6 +415,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_aecg",
       "dicomguard_ishne",
       "dicomguard_vtk",
+      "dicomguard_stl",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -646,7 +654,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.29.0");
+    expect(APP_VERSION).toBe("0.30.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -899,7 +907,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(30);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2482,5 +2490,106 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(scanVtk(outBytes).score).toBe(100);
     expect(inspectVtk(outBytes).geometrySha256).toBe(hdr.geometrySha256);
     expect(inspectVtk(outBytes).pointsCount).toBe(4);
+  });
+
+  it("v0.30.0 ASCII & Binary STL 3D surgical mesh de-identification, MCP tool, and CLI", () => {
+    const asciiText = buildSampleStlText();
+    const asciiBytes = buildSampleStlBytes("ascii");
+    const binBytes = buildSampleStlBytes("binary");
+    expect(isAsciiStlText(asciiText)).toBe(true);
+    expect(isStlBytes(asciiBytes)).toBe(true);
+    expect(isStlBytes(binBytes)).toBe(true);
+    expect(isAsciiStlText("not-an-stl\n")).toBe(false);
+
+    const asciiHdr = inspectStl(asciiBytes);
+    expect(asciiHdr.format).toBe("stl");
+    expect(asciiHdr.encoding).toBe("ASCII");
+    expect(asciiHdr.triangleCount).toBe(1);
+    expect(asciiHdr.metadataKeys.PatientName).toBe("Elena Vance");
+
+    const binHdr = inspectStl(binBytes);
+    expect(binHdr.encoding).toBe("BINARY");
+    expect(binHdr.triangleCount).toBe(1);
+
+    const beforeAscii = scanStl(asciiBytes);
+    expect(beforeAscii.compliant).toBe(false);
+    expect(beforeAscii.findings.some((f) => f.field === "SolidBannerLine1")).toBe(true);
+    expect(beforeAscii.findings.some((f) => f.field === "PatientAge")).toBe(true);
+
+    const cleanAscii = deidentifyStl(asciiBytes, { profile: "basic", secret: "stl-ascii" });
+    expect(cleanAscii.scoreAfter).toBe(100);
+    expect(cleanAscii.gradeAfter).toBe("A+");
+    expect(cleanAscii.meshPreserved).toBe(true);
+    expect(cleanAscii.meshSha256).toBe(asciiHdr.meshSha256);
+    expect(cleanAscii.outputText).not.toContain("Elena");
+    expect(cleanAscii.outputText).not.toContain("STL-MRN-193402");
+    expect(cleanAscii.outputText).toContain("; PatientAge: 90+");
+    expect(cleanAscii.outputText).toContain("facet normal 0.0 0.0 1.0");
+
+    const cleanBin = deidentifyStl(binBytes, { profile: "basic", secret: "stl-bin" });
+    expect(cleanBin.encoding).toBe("BINARY");
+    expect(cleanBin.scoreAfter).toBe(100);
+    expect(cleanBin.meshPreserved).toBe(true);
+    expect(cleanBin.meshSha256).toBe(binHdr.meshSha256);
+    expect(inspectStl(cleanBin.outputBytes).headerBanner).toContain("Anonymized STL medical mesh");
+
+    // MCP dicomguard_stl (30th tool)
+    const mcpResp = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 300,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_stl",
+        arguments: {
+          text: asciiText,
+          profile: "basic",
+          secret: "mcp-stl",
+        },
+      },
+    });
+    const mcpParsed = JSON.parse(
+      (mcpResp?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      gradeAfter: string;
+      meshPreserved: boolean;
+      meshSha256: string;
+      outputText: string;
+      cleanBase64: string;
+    };
+    expect(mcpParsed.scoreAfter).toBe(100);
+    expect(mcpParsed.gradeAfter).toBe("A+");
+    expect(mcpParsed.meshPreserved).toBe(true);
+    expect(mcpParsed.meshSha256).toBe(asciiHdr.meshSha256);
+    expect(mcpParsed.outputText).not.toContain("Elena");
+
+    // CLI E2E: sample --preset stl + stl --scan-only + stl -o
+    const tmpDir = makeTempDir("dg-stl-");
+    const cliPath = path.resolve("dist/cli.cjs");
+    const sampleStl = path.join(tmpDir, "implant.stl");
+    const outStl = path.join(tmpDir, "implant.safe.stl");
+
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "stl", "-o", sampleStl], {
+      encoding: "utf8",
+    });
+    expect(fs.existsSync(sampleStl)).toBe(true);
+
+    let scanExit = 0;
+    try {
+      execFileSync(process.execPath, [cliPath, "stl", sampleStl, "--scan-only"], {
+        encoding: "utf8",
+      });
+    } catch (err) {
+      scanExit = (err as { status?: number }).status ?? 0;
+    }
+    expect(scanExit).toBe(1);
+
+    execFileSync(process.execPath, [cliPath, "stl", sampleStl, "-o", outStl, "--json"], {
+      encoding: "utf8",
+    });
+    const outBytes = new Uint8Array(fs.readFileSync(outStl));
+    expect(scanStl(outBytes).score).toBe(100);
+    expect(inspectStl(outBytes).meshSha256).toBe(asciiHdr.meshSha256);
+    expect(inspectStl(outBytes).triangleCount).toBe(1);
   });
 });

@@ -65,6 +65,10 @@ npx dicomguard sample --preset bruker -o subject
 npx dicomguard sample --preset aecg -o trial-ecg.aecg.xml
 npx dicomguard sample --preset ishne -o holter.ecg
 npx dicomguard sample --preset vtk -o aorta.vtk
+npx dicomguard sample --preset stl -o cranial-implant.stl
+
+# Audit or de-identify ASCII/Binary STL (.stl) 3D-printed implant/surgical guide meshes preserving triangles bit-for-bit
+npx dicomguard stl cranial-implant.stl --profile retain-dates-shifted --secret "$UID_KEY" -o cranial-implant.safe.stl
 
 # Audit or de-identify VTK Legacy (.vtk) medical surface & volume headers preserving POINTS/POLYGONS geometry
 npx dicomguard vtk aorta.vtk --profile retain-dates-shifted --secret "$UID_KEY" -o aorta.safe.vtk
@@ -161,7 +165,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 29 offline neuroimaging, spectroscopy, cardiology ECG, nuclear medicine, pathology, microscopy, waveform & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`, `dicomguard_dicomdir`, `dicomguard_brainvision`, `dicomguard_wfdb`, `dicomguard_omexml`, `dicomguard_analyze`, `dicomguard_afni`, `dicomguard_interfile`, `dicomguard_parrec`, `dicomguard_mrtrix`, `dicomguard_fdf`, `dicomguard_rda`, `dicomguard_bruker`, `dicomguard_aecg`, `dicomguard_ishne`, `dicomguard_vtk`) via stdio JSON-RPC 2.0:
+Expose all 30 offline neuroimaging, spectroscopy, 3D surgical mesh, cardiology ECG, nuclear medicine, pathology, microscopy, waveform & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`, `dicomguard_dicomdir`, `dicomguard_brainvision`, `dicomguard_wfdb`, `dicomguard_omexml`, `dicomguard_analyze`, `dicomguard_afni`, `dicomguard_interfile`, `dicomguard_parrec`, `dicomguard_mrtrix`, `dicomguard_fdf`, `dicomguard_rda`, `dicomguard_bruker`, `dicomguard_aecg`, `dicomguard_ishne`, `dicomguard_vtk`, `dicomguard_stl`) via stdio JSON-RPC 2.0:
 
 ```json
 {

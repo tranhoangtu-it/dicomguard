@@ -24,12 +24,13 @@ import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifyOmeXml, scanOmeXml } from "./omexml.js";
 import { deidentifyParRec, scanParRec } from "./parrec.js";
 import { deidentifyRda, scanRda } from "./rda.js";
+import { deidentifyStl, scanStl } from "./stl.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyVtk, scanVtk } from "./vtk.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.29.0";
+export const MCP_SERVER_VERSION = "0.30.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -567,6 +568,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_stl",
+    description:
+      "Inspect, scan, or de-identify an ASCII or Binary STL (.stl) 3D-printed implant/surgical guide mesh while preserving triangle facets and geometry SHA-256.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded ASCII or Binary .stl bytes" },
+        text: { type: "string", description: "Optional ASCII .stl text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic date shifting",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying STL mesh",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -843,6 +865,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanVtk(input, profile);
         } else {
           const res = deidentifyVtk(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_stl") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanStl(input, profile);
+        } else {
+          const res = deidentifyStl(input, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });
