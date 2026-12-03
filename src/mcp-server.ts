@@ -11,6 +11,7 @@ import { deidentifyDicomWebJson, scanDicomWebJson } from "./dicomweb.js";
 import { DICOM_CONFIDENTIALITY_RULES } from "./dictionary.js";
 import { deidentifyEdf, scanEdf } from "./edf.js";
 import { deidentifyGifti, scanGifti } from "./gifti.js";
+import { deidentifyInterfile, scanInterfile } from "./interfile.js";
 import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
@@ -20,7 +21,7 @@ import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.20.0";
+export const MCP_SERVER_VERSION = "0.21.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -360,6 +361,32 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_interfile",
+    description:
+      "Inspect, scan, or de-identify an Interfile 3.3 PET/SPECT nuclear medicine header (text or Base64) preserving matrix sizes, pixel scaling, isotope, radiopharmaceutical & data format.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Interfile UTF-8 header text content" },
+        base64: { type: "string", description: "Optional Base64-encoded Interfile bytes" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic UID remapping & date shifts",
+        },
+        stripComments: { type: "boolean", description: "Strip semicolon comments (default: true)" },
+        anonymizeDataFile: {
+          type: "boolean",
+          description: "Sanitize patient/path hints in !name of data file (default: true)",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying Interfile header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -466,6 +493,28 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             secret: typeof args.secret === "string" ? args.secret : undefined,
             stripHistory: args.stripHistory === undefined ? true : Boolean(args.stripHistory),
             stripNotes: args.stripNotes === undefined ? true : Boolean(args.stripNotes),
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_interfile") {
+        const input =
+          typeof args.text === "string" && args.text.length > 0
+            ? args.text
+            : base64ToBytes(String(args.base64 ?? ""));
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanInterfile(input, profile);
+        } else {
+          const res = deidentifyInterfile(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+            stripComments: args.stripComments === undefined ? true : Boolean(args.stripComments),
+            anonymizeDataFile:
+              args.anonymizeDataFile === undefined ? true : Boolean(args.anonymizeDataFile),
           });
           data = {
             ...res,

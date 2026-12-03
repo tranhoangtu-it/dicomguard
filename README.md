@@ -56,6 +56,10 @@ npx dicomguard sample --preset wfdb -o ecg-telemetry.hea
 npx dicomguard sample --preset omexml -o sample.ome.xml
 npx dicomguard sample --preset analyze -o brain.hdr
 npx dicomguard sample --preset afni -o anat+orig.HEAD
+npx dicomguard sample --preset interfile -o pet-study.hdr
+
+# Audit or de-identify Interfile 3.3 PET/SPECT nuclear medicine headers preserving matrix, pixel scaling, isotope & radiopharmaceutical
+npx dicomguard interfile pet-study.hdr --profile retain-dates-shifted --secret "$UID_KEY" -o pet-study.safe.hdr
 
 # Audit or de-identify AFNI (.HEAD) 3D/4D neuroimaging headers preserving geometry, DELTA, ORIGIN & BRICK_* matrices
 npx dicomguard afni anat+orig.HEAD --profile retain-dates-shifted --secret "$UID_KEY" -o anat.safe+orig.HEAD
@@ -125,7 +129,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 20 offline neuroimaging, pathology, microscopy, waveform & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`, `dicomguard_dicomdir`, `dicomguard_brainvision`, `dicomguard_wfdb`, `dicomguard_omexml`, `dicomguard_analyze`, `dicomguard_afni`) via stdio JSON-RPC 2.0:
+Expose all 21 offline neuroimaging, nuclear medicine, pathology, microscopy, waveform & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`, `dicomguard_dicomdir`, `dicomguard_brainvision`, `dicomguard_wfdb`, `dicomguard_omexml`, `dicomguard_analyze`, `dicomguard_afni`, `dicomguard_interfile`) via stdio JSON-RPC 2.0:
 
 ```json
 {

@@ -12,6 +12,8 @@ import {
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleGifti,
+  buildSampleInterfileBytes,
+  buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -32,6 +34,7 @@ import {
   deidentifyDicomWebJson,
   deidentifyEdf,
   deidentifyGifti,
+  deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
@@ -47,6 +50,7 @@ import {
   inspectDicomDir,
   inspectEdf,
   inspectGifti,
+  inspectInterfile,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
@@ -64,6 +68,8 @@ import {
   isDicomWebJson,
   isEdfBytes,
   isGiftiText,
+  isInterfileBytes,
+  isInterfileText,
   isMetaImageBytes,
   isMghBytes,
   isNifti1Bytes,
@@ -84,6 +90,7 @@ import {
   scanDicomWebJson,
   scanEdf,
   scanGifti,
+  scanInterfile,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -110,6 +117,8 @@ export {
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleGifti,
+  buildSampleInterfileBytes,
+  buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -130,6 +139,7 @@ export {
   deidentifyDicomWebJson,
   deidentifyEdf,
   deidentifyGifti,
+  deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
@@ -145,6 +155,7 @@ export {
   inspectDicomDir,
   inspectEdf,
   inspectGifti,
+  inspectInterfile,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
@@ -162,6 +173,8 @@ export {
   isDicomWebJson,
   isEdfBytes,
   isGiftiText,
+  isInterfileBytes,
+  isInterfileText,
   isMetaImageBytes,
   isMghBytes,
   isNifti1Bytes,
@@ -182,6 +195,7 @@ export {
   scanDicomWebJson,
   scanEdf,
   scanGifti,
+  scanInterfile,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -211,7 +225,8 @@ export interface BrowserDicomPreset {
     | "wfdb"
     | "omexml"
     | "analyze"
-    | "afni";
+    | "afni"
+    | "interfile";
   label: string;
   description: string;
 }
@@ -312,5 +327,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "AFNI Neuroimaging (.HEAD)",
     description:
       "Synthetic AFNI .HEAD 3D volume header with HISTORY_NOTE CLI paths, NOTE_NUMBER_001 clinical note, IDCODE_* & IJK_TO_DICOM_REAL geometry.",
+  },
+  {
+    id: "interfile",
+    label: "Interfile PET/SPECT (.hdr)",
+    description:
+      "Synthetic Interfile 3.3 F-18 FDG PET header with patient name/ID/DOB, study UID, data-file path & preserved matrix/scaling physics.",
   },
 ];

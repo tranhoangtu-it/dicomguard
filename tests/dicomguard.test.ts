@@ -19,6 +19,8 @@ import {
   buildSampleEdfBytes,
   buildSampleEncapsulatedDicomBytes,
   buildSampleGifti,
+  buildSampleInterfileBytes,
+  buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -38,6 +40,7 @@ import {
   deidentifyDicomWebJson,
   deidentifyEdf,
   deidentifyGifti,
+  deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
@@ -60,6 +63,7 @@ import {
   inspectDicomDir,
   inspectEdf,
   inspectGifti,
+  inspectInterfile,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
@@ -76,6 +80,8 @@ import {
   isDicomWebJson,
   isEdfBytes,
   isGiftiText,
+  isInterfileBytes,
+  isInterfileText,
   isMetaImageBytes,
   isMghBytes,
   isNifti1Bytes,
@@ -94,6 +100,7 @@ import {
   scanDicomWebJson,
   scanEdf,
   scanGifti,
+  scanInterfile,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -338,6 +345,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_omexml",
       "dicomguard_analyze",
       "dicomguard_afni",
+      "dicomguard_interfile",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -576,7 +584,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.20.0");
+    expect(APP_VERSION).toBe("0.21.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -829,7 +837,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(21);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -838,6 +846,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(tools.some((t) => t.name === "dicomguard_svs")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_dicomdir")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_afni")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_interfile")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1683,5 +1692,77 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outText = fs.readFileSync(outHead, "utf-8");
     expect(scanAfniHead(outText).score).toBe(100);
     expect(inspectAfniHead(outText).dimensions).toEqual([64, 64, 32]);
+  });
+
+  it("inspects, scans, and de-identifies Interfile 3.3 PET/SPECT headers while preserving physics & scaling (v0.21.0)", () => {
+    const sampleText = buildSampleInterfileText();
+    const sampleBytes = buildSampleInterfileBytes();
+    expect(isInterfileText(sampleText)).toBe(true);
+    expect(isInterfileBytes(sampleBytes)).toBe(true);
+    expect(isInterfileText(buildSampleAfniHeadText())).toBe(false);
+
+    const hdr = inspectInterfile(sampleText);
+    expect(hdr.format).toBe("interfile");
+    expect(hdr.matrixSizes).toEqual([256, 256, 109]);
+    expect(hdr.scalingFactorsMm).toEqual([3.1818, 3.1818, 2.027]);
+    expect(hdr.isotopeName).toBe("F-18");
+    expect(hdr.radiopharmaceutical).toBe("Fluorodeoxyglucose (FDG)");
+    expect(hdr.commentCount).toBe(1);
+
+    const initialScan = scanInterfile(sampleText, "retain-dates-shifted");
+    expect(initialScan.findings.length).toBeGreaterThanOrEqual(9);
+    expect(initialScan.score).toBeLessThan(100);
+
+    const cleaned = deidentifyInterfile(sampleText, {
+      profile: "retain-dates-shifted",
+      secret: "interfile-test-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.geometryPreserved).toBe(true);
+    expect(cleaned.remappedUids).toBe(1);
+    expect(cleaned.clearedComments).toBe(1);
+    expect(cleaned.outputText).not.toContain("Vance^Eleanor");
+    expect(cleaned.outputText).not.toContain("MRN-88412");
+    expect(cleaned.outputText).not.toContain("Dr. Emily Brooks");
+    expect(cleaned.outputText).not.toContain("2026:05:14");
+    expect(cleaned.outputText).not.toContain("1941:08:14");
+    expect(cleaned.outputText).toContain("!name of data file := anonymized.v");
+    expect(cleaned.outputText).toContain("patient identity removed := YES");
+
+    const cleanHdr = inspectInterfile(cleaned.outputText);
+    expect(cleanHdr.matrixSizes).toEqual([256, 256, 109]);
+    expect(cleanHdr.isotopeName).toBe("F-18");
+    expect(cleanHdr.keyValues["study uid"]).toMatch(/^2\.25\.\d+$/);
+
+    // MCP dicomguard_interfile check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 121,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_interfile",
+        arguments: {
+          text: sampleText,
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; geometryPreserved: boolean; cleanBase64: string };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.geometryPreserved).toBe(true);
+    expect(scanInterfile(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-interfile-");
+    const inHdr = path.join(tmpDir, "pet.hdr");
+    const outHdr = path.join(tmpDir, "pet.safe.hdr");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "interfile", "-o", inHdr]);
+    execFileSync(process.execPath, [cliPath, "interfile", inHdr, "-o", outHdr]);
+    const outText = fs.readFileSync(outHdr, "utf-8");
+    expect(scanInterfile(outText).score).toBe(100);
+    expect(inspectInterfile(outText).matrixSizes).toEqual([256, 256, 109]);
   });
 });

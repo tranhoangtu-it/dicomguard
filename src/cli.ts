@@ -14,6 +14,7 @@ import {
   buildSampleDicomDirBytes,
   buildSampleEdfBytes,
   buildSampleGifti,
+  buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
   buildSampleNifti1Bytes,
@@ -31,6 +32,7 @@ import {
   deidentifyDicomWebJson,
   deidentifyEdf,
   deidentifyGifti,
+  deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
   deidentifyNifti1,
@@ -51,6 +53,7 @@ import {
   inspectDicomDir,
   inspectEdf,
   inspectGifti,
+  inspectInterfile,
   inspectMetaImage,
   inspectMgh,
   inspectNifti1,
@@ -67,6 +70,7 @@ import {
   scanDicomWebJson,
   scanEdf,
   scanGifti,
+  scanInterfile,
   scanMetaImage,
   scanMgh,
   scanNifti1,
@@ -107,16 +111,17 @@ Usage:
   dicomguard omexml <file.ome.xml>      Audit or de-identify OME-XML microscopy metadata headers
   dicomguard analyze <file.hdr>         Audit or de-identify Analyze 7.5 (.hdr) neuroimaging headers
   dicomguard afni <file.HEAD>           Audit or de-identify AFNI (.HEAD) 3D/4D neuroimaging headers
+  dicomguard interfile <file.hdr>       Audit or de-identify Interfile 3.3 PET/SPECT nuclear medicine headers
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -252,6 +257,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "omexml",
     "analyze",
     "afni",
+    "interfile",
     "svs",
     "dicomdir",
     "sample",
@@ -418,6 +424,14 @@ function main(): void {
       const resolved = path.resolve(outFile);
       writeTextOut(resolved, afniText);
       console.log(`Generated ${afniText.length} chars AFNI .HEAD sample -> ${resolved}`);
+      return;
+    }
+    if (rawPreset === "interfile") {
+      const interfileText = buildSampleInterfileText();
+      const outFile = outputPath ?? positionals[0] ?? "sample-pet.hdr";
+      const resolved = path.resolve(outFile);
+      writeTextOut(resolved, interfileText);
+      console.log(`Generated ${interfileText.length} chars Interfile .hdr sample -> ${resolved}`);
       return;
     }
     if (rawPreset === "svs-pathology") {
@@ -1325,6 +1339,56 @@ function main(): void {
       const hdr = inspectAfniHead(res.outputBytes);
       console.log(
         `dicomguard afni: dim=${hdr.dimensions.join("x")}, score=${res.scoreBefore}->${res.scoreAfter}, geometryPreserved=${res.geometryPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "interfile") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard interfile <file.hdr> [--scan-only] [-o <file.safe.hdr>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanInterfile(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyInterfile(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".hdr";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    writeTextOut(outPath, res.outputText);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputText: undefined,
+            outputPath: outPath,
+            header: inspectInterfile(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectInterfile(res.outputBytes);
+      console.log(
+        `dicomguard interfile: matrix=${hdr.matrixSizes.join("x")}, score=${res.scoreBefore}->${res.scoreAfter}, geometryPreserved=${res.geometryPreserved} -> ${outPath}`,
       );
     }
     return;
