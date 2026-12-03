@@ -17,6 +17,7 @@ import {
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleSvsBytes,
+  buildSampleWfdbText,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
   deidentifyDicom,
@@ -30,6 +31,7 @@ import {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifySvsTiff,
+  deidentifyWfdb,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
   formatDicomScanJunit,
@@ -46,6 +48,7 @@ import {
   inspectNifti1,
   inspectNrrd,
   inspectSvsTiff,
+  inspectWfdb,
   scanBidsSidecar,
   scanBrainVision,
   scanDicom,
@@ -58,6 +61,7 @@ import {
   scanNifti1,
   scanNrrd,
   scanSvsTiff,
+  scanWfdb,
 } from "./index.js";
 import { startMcpServer } from "./mcp-server.js";
 import type { DicomFileScanResult, DicomProfile, Severity, UidVaultData } from "./types.js";
@@ -87,16 +91,17 @@ Usage:
   dicomguard gifti <file.gii>           Audit or de-identify GIfTI (.gii) cortical surface XML metadata
   dicomguard edf <file.edf>             Audit or de-identify EDF/EDF+/BDF (.edf/.bdf) clinical EEG/PSG waveforms
   dicomguard brainvision <file.vhdr>    Audit or de-identify BIDS-EEG BrainVision (.vhdr/.vmrk) headers & markers
+  dicomguard wfdb <file.hea>            Audit or de-identify PhysioNet WFDB (.hea) waveform headers
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -228,6 +233,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "gifti",
     "edf",
     "brainvision",
+    "wfdb",
     "svs",
     "dicomdir",
     "sample",
@@ -342,6 +348,14 @@ function main(): void {
       console.log(
         `Generated ${bvText.length} chars BrainVision .vhdr header sample -> ${resolved}`,
       );
+      return;
+    }
+    if (rawPreset === "wfdb") {
+      const wfdbText = buildSampleWfdbText();
+      const outFile = outputPath ?? positionals[0] ?? "sample-ecg.hea";
+      const resolved = path.resolve(outFile);
+      writeTextOut(resolved, `${wfdbText}\n`);
+      console.log(`Generated ${wfdbText.length} chars PhysioNet WFDB .hea sample -> ${resolved}`);
       return;
     }
     if (rawPreset === "gifti-surface") {
@@ -1070,6 +1084,54 @@ function main(): void {
     } else {
       console.log(
         `dicomguard brainvision: format=${res.headerAfter.format}, channels=${res.headerAfter.channelCount}, score=${res.scoreBefore}->${res.scoreAfter} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "wfdb") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard wfdb <file.hea> [--scan-only] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [-o <file.safe.hea>] [--write] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const rawText = fs.readFileSync(abs, "utf-8");
+
+    if (flags["scan-only"]) {
+      const scanRes = scanWfdb(rawText, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyWfdb(rawText, { profile, secret });
+    const ext = path.extname(abs) || ".hea";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    writeTextOut(outPath, `${res.outputText}\n`);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputText: undefined,
+            outputPath: outPath,
+            header: inspectWfdb(res.outputText),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `dicomguard wfdb: record=${res.headerAfter.recordName}, signals=${res.headerAfter.numSignals}, fs=${res.headerAfter.samplingFrequencyHz}Hz, score=${res.scoreBefore}->${res.scoreAfter} -> ${outPath}`,
       );
     }
     return;

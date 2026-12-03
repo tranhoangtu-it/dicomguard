@@ -22,6 +22,7 @@ import {
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleWfdbText,
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
@@ -36,6 +37,7 @@ import {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifySvsTiff,
+  deidentifyWfdb,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
   formatDicomScanJson,
@@ -54,6 +56,7 @@ import {
   inspectNifti1,
   inspectNrrd,
   inspectSvsTiff,
+  inspectWfdb,
   isBidsSidecarJson,
   isBrainVisionText,
   isDicomDirBytes,
@@ -65,6 +68,7 @@ import {
   isNifti1Bytes,
   isNrrdBytes,
   isSvsTiffBytes,
+  isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
@@ -79,6 +83,7 @@ import {
   scanNifti1,
   scanNrrd,
   scanSvsTiff,
+  scanWfdb,
   sha256HexBytes,
   toDicomWebJson,
   verifyUidVault,
@@ -312,6 +317,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_svs",
       "dicomguard_dicomdir",
       "dicomguard_brainvision",
+      "dicomguard_wfdb",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -550,7 +556,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.16.0");
+    expect(APP_VERSION).toBe("0.17.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -803,7 +809,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(17);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -1388,5 +1394,70 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outText = fs.readFileSync(outBv, "utf-8");
     expect(scanBrainVision(outText, "basic").score).toBe(100);
     expect(inspectBrainVision(outText).channelCount).toBe(4);
+  });
+
+  it("inspects, scans, and de-identifies PhysioNet WFDB .hea waveform headers (v0.17.0)", () => {
+    const sampleHea = buildSampleWfdbText();
+    expect(isWfdbText(sampleHea)).toBe(true);
+    expect(isWfdbText("not a wfdb file")).toBe(false);
+
+    const inspected = inspectWfdb(sampleHea);
+    expect(inspected.numSignals).toBe(4);
+    expect(inspected.samplingFrequencyHz).toBe(360);
+    expect(inspected.signals).toEqual(["MLII", "V5", "ABP", "PLETH"]);
+
+    const initialScan = scanWfdb(sampleHea, "basic");
+    expect(initialScan.findings.length).toBeGreaterThanOrEqual(6);
+    expect(initialScan.score).toBeLessThan(100);
+
+    const cleaned = deidentifyWfdb(sampleHea, {
+      profile: "basic",
+      secret: "wfdb-unit-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.signalCountPreserved).toBe(true);
+    expect(cleaned.samplingFrequencyPreserved).toBe(true);
+    expect(cleaned.headerAfter.recordName).toBe("sub-anon_wfdb");
+    expect(cleaned.headerAfter.baseDate).toBe("01/01/1900");
+    expect(cleaned.outputText).not.toContain("Elena Rostova");
+    expect(cleaned.outputText).not.toContain("MRN-884210");
+    expect(cleaned.outputText).toContain("# Age: 90+");
+
+    const shifted = deidentifyWfdb(sampleHea, {
+      profile: "retain-dates-shifted",
+      secret: "wfdb-shift-key",
+    });
+    expect(shifted.headerAfter.baseDate).not.toBe("12/04/2025");
+    expect(shifted.headerAfter.baseDate).not.toBe("01/01/1900");
+
+    // MCP dicomguard_wfdb check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 117,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_wfdb",
+        arguments: {
+          text: sampleHea,
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; signalCountPreserved: boolean };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.signalCountPreserved).toBe(true);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-wfdb-");
+    const inHea = path.join(tmpDir, "ecg.hea");
+    const outHea = path.join(tmpDir, "ecg.safe.hea");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "wfdb", "-o", inHea]);
+    execFileSync(process.execPath, [cliPath, "wfdb", inHea, "-o", outHea]);
+    const outText = fs.readFileSync(outHea, "utf-8");
+    expect(scanWfdb(outText, "basic").score).toBe(100);
+    expect(inspectWfdb(outText).numSignals).toBe(4);
   });
 });

@@ -15,6 +15,8 @@ import {
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleWfdbBytes,
+  buildSampleWfdbText,
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
@@ -28,6 +30,7 @@ import {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifySvsTiff,
+  deidentifyWfdb,
   inspectBidsSidecar,
   inspectBrainVision,
   inspectDicom,
@@ -39,6 +42,7 @@ import {
   inspectNifti1,
   inspectNrrd,
   inspectSvsTiff,
+  inspectWfdb,
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
@@ -51,6 +55,8 @@ import {
   isNifti1Bytes,
   isNrrdBytes,
   isSvsTiffBytes,
+  isWfdbBytes,
+  isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
@@ -65,6 +71,7 @@ import {
   scanNifti1,
   scanNrrd,
   scanSvsTiff,
+  scanWfdb,
   serializeSequenceItems,
   toDicomWebJson,
   verifyUidVault,
@@ -87,6 +94,8 @@ export {
   buildSampleNrrdBytes,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleWfdbBytes,
+  buildSampleWfdbText,
   bytesToBase64,
   deidentifyBidsSidecar,
   deidentifyBrainVision,
@@ -100,6 +109,7 @@ export {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifySvsTiff,
+  deidentifyWfdb,
   inspectBidsSidecar,
   inspectBrainVision,
   inspectDicom,
@@ -111,6 +121,7 @@ export {
   inspectNifti1,
   inspectNrrd,
   inspectSvsTiff,
+  inspectWfdb,
   isBidsSidecarJson,
   isBrainVisionBytes,
   isBrainVisionText,
@@ -123,6 +134,8 @@ export {
   isNifti1Bytes,
   isNrrdBytes,
   isSvsTiffBytes,
+  isWfdbBytes,
+  isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
   scanBidsSidecar,
@@ -137,6 +150,7 @@ export {
   scanNifti1,
   scanNrrd,
   scanSvsTiff,
+  scanWfdb,
   serializeSequenceItems,
   toDicomWebJson,
   verifyUidVault,
@@ -155,7 +169,8 @@ export interface BrowserDicomPreset {
     | "edf-eeg"
     | "svs-pathology"
     | "dicomdir"
-    | "brainvision";
+    | "brainvision"
+    | "wfdb";
   label: string;
   description: string;
 }
@@ -232,5 +247,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "BrainVision EEG (.vhdr / .vmrk)",
     description:
       "Synthetic BIDS-EEG BrainVision .vhdr header & .vmrk marker fixture with 4 EEG channels, [Comment] PHI & New Segment timestamps.",
+  },
+  {
+    id: "wfdb",
+    label: "PhysioNet WFDB (.hea)",
+    description:
+      "Synthetic PhysioNet/MIT-BIH WFDB .hea waveform header with 4 signals (MLII, V5, ABP, PLETH), base_date & clinical # comments.",
   },
 ];

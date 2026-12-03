@@ -15,8 +15,9 @@ import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
+import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.16.0";
+export const MCP_SERVER_VERSION = "0.17.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -282,6 +283,25 @@ const MCP_TOOLS = [
       required: ["text"],
     },
   },
+  {
+    name: "dicomguard_wfdb",
+    description:
+      "Scan or de-identify a PhysioNet / MIT-BIH WFDB (.hea) waveform telemetry header while preserving sampling frequency, signal gains, baselines, and lead labels.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "WFDB .hea UTF-8 text content" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: { type: "string", description: "HMAC key for deterministic date shifts" },
+        anonymizeFilenames: {
+          type: "boolean",
+          description: "Normalize record and signal file names to sub-anon_wfdb*",
+        },
+        scanOnly: { type: "boolean", description: "Audit only without modifying WFDB text" },
+      },
+      required: ["text"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -351,6 +371,16 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
         data = args.scanOnly
           ? scanBrainVision(rawText, profile)
           : deidentifyBrainVision(rawText, {
+              profile,
+              secret: typeof args.secret === "string" ? args.secret : undefined,
+              anonymizeFilenames: Boolean(args.anonymizeFilenames),
+            });
+      } else if (toolName === "dicomguard_wfdb") {
+        const rawText = String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        data = args.scanOnly
+          ? scanWfdb(rawText, profile)
+          : deidentifyWfdb(rawText, {
               profile,
               secret: typeof args.secret === "string" ? args.secret : undefined,
               anonymizeFilenames: Boolean(args.anonymizeFilenames),
