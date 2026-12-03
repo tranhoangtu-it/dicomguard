@@ -16,6 +16,8 @@ import {
   buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
+  buildSampleMrtrixBytes,
+  buildSampleMrtrixText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleOmeXmlBytes,
@@ -39,6 +41,7 @@ import {
   deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
+  deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
@@ -56,6 +59,7 @@ import {
   inspectInterfile,
   inspectMetaImage,
   inspectMgh,
+  inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
@@ -76,6 +80,8 @@ import {
   isInterfileText,
   isMetaImageBytes,
   isMghBytes,
+  isMrtrixBytes,
+  isMrtrixText,
   isNifti1Bytes,
   isNrrdBytes,
   isOmeXmlBytes,
@@ -99,6 +105,7 @@ import {
   scanInterfile,
   scanMetaImage,
   scanMgh,
+  scanMrtrix,
   scanNifti1,
   scanNrrd,
   scanOmeXml,
@@ -128,6 +135,8 @@ export {
   buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
+  buildSampleMrtrixBytes,
+  buildSampleMrtrixText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleOmeXmlBytes,
@@ -151,6 +160,7 @@ export {
   deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
+  deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
@@ -168,6 +178,7 @@ export {
   inspectInterfile,
   inspectMetaImage,
   inspectMgh,
+  inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
@@ -188,6 +199,8 @@ export {
   isInterfileText,
   isMetaImageBytes,
   isMghBytes,
+  isMrtrixBytes,
+  isMrtrixText,
   isNifti1Bytes,
   isNrrdBytes,
   isOmeXmlBytes,
@@ -211,6 +224,7 @@ export {
   scanInterfile,
   scanMetaImage,
   scanMgh,
+  scanMrtrix,
   scanNifti1,
   scanNrrd,
   scanOmeXml,
@@ -241,7 +255,8 @@ export interface BrowserDicomPreset {
     | "analyze"
     | "afni"
     | "interfile"
-    | "parrec";
+    | "parrec"
+    | "mrtrix";
   label: string;
   description: string;
 }
@@ -354,5 +369,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Philips PAR/REC MRI (.PAR)",
     description:
       "Synthetic Philips V4.2 MRI .PAR header with patient/exam PHI, TR/FOV/duration physics & IMAGE INFORMATION slice rows.",
+  },
+  {
+    id: "mrtrix",
+    label: "MRtrix3 Diffusion MRI (.mif)",
+    description:
+      "Synthetic MRtrix3 .mif diffusion header + binary voxels with PatientName/ID/DOB, command_history CLI paths, dw_scheme & file offset.",
   },
 ];

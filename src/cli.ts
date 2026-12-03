@@ -17,6 +17,7 @@ import {
   buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
+  buildSampleMrtrixBytes,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleOmeXmlText,
@@ -36,6 +37,7 @@ import {
   deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
+  deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
@@ -58,6 +60,7 @@ import {
   inspectInterfile,
   inspectMetaImage,
   inspectMgh,
+  inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
@@ -76,6 +79,7 @@ import {
   scanInterfile,
   scanMetaImage,
   scanMgh,
+  scanMrtrix,
   scanNifti1,
   scanNrrd,
   scanOmeXml,
@@ -117,16 +121,17 @@ Usage:
   dicomguard afni <file.HEAD>           Audit or de-identify AFNI (.HEAD) 3D/4D neuroimaging headers
   dicomguard interfile <file.hdr>       Audit or de-identify Interfile 3.3 PET/SPECT nuclear medicine headers
   dicomguard parrec <file.PAR>          Audit or de-identify Philips MRI PAR/REC (.PAR) research export headers
+  dicomguard mrtrix <file.mif>          Audit or de-identify MRtrix3 (.mif) diffusion MRI headers + binary voxels
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -264,6 +269,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "afni",
     "interfile",
     "parrec",
+    "mrtrix",
     "svs",
     "dicomdir",
     "sample",
@@ -448,6 +454,15 @@ function main(): void {
       console.log(
         `Generated ${parrecText.length} chars Philips PAR/REC .PAR sample -> ${resolved}`,
       );
+      return;
+    }
+    if (rawPreset === "mrtrix") {
+      const bytes = buildSampleMrtrixBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample-dwi.mif";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(`Generated ${bytes.length} bytes MRtrix3 .mif diffusion sample -> ${resolved}`);
       return;
     }
     if (rawPreset === "svs-pathology") {
@@ -1455,6 +1470,56 @@ function main(): void {
       const hdr = inspectParRec(res.outputBytes);
       console.log(
         `dicomguard parrec: slices=${hdr.maxSlices ?? 0}, rows=${hdr.imageRowCount}, score=${res.scoreBefore}->${res.scoreAfter}, geometryPreserved=${res.geometryPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "mrtrix") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard mrtrix <file.mif> [--scan-only] [-o <file.safe.mif>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanMrtrix(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyMrtrix(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".mif";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectMrtrix(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectMrtrix(res.outputBytes);
+      console.log(
+        `dicomguard mrtrix: dim=${hdr.dimensions.join("x")}, score=${res.scoreBefore}->${res.scoreAfter}, voxelsPreserved=${res.voxelsPreserved}, offset=${hdr.voxelOffset} -> ${outPath}`,
       );
     }
     return;

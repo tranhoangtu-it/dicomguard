@@ -58,6 +58,10 @@ npx dicomguard sample --preset analyze -o brain.hdr
 npx dicomguard sample --preset afni -o anat+orig.HEAD
 npx dicomguard sample --preset interfile -o pet-study.hdr
 npx dicomguard sample --preset parrec -o mri-study.PAR
+npx dicomguard sample --preset mrtrix -o dwi.mif
+
+# Audit or de-identify MRtrix3 (.mif) diffusion MRI headers + binary voxels preserving dim, vox, dw_scheme, file offset & trailing voxels byte-for-bit
+npx dicomguard mrtrix dwi.mif --profile retain-dates-shifted --secret "$UID_KEY" -o dwi.safe.mif
 
 # Audit or de-identify Philips MRI PAR/REC (.PAR) research export headers preserving TR, FOV, acquisition physics & IMAGE INFORMATION rows
 npx dicomguard parrec mri-study.PAR --profile retain-dates-shifted --secret "$UID_KEY" -o mri-study.safe.PAR
@@ -133,7 +137,7 @@ npx dicomguard guard install
 
 ## MCP Server (Claude Desktop, Cursor, VS Code, Codex, Gemini CLI)
 
-Expose all 22 offline neuroimaging, nuclear medicine, pathology, microscopy, waveform & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`, `dicomguard_dicomdir`, `dicomguard_brainvision`, `dicomguard_wfdb`, `dicomguard_omexml`, `dicomguard_analyze`, `dicomguard_afni`, `dicomguard_interfile`, `dicomguard_parrec`) via stdio JSON-RPC 2.0:
+Expose all 23 offline neuroimaging, nuclear medicine, pathology, microscopy, waveform & DICOM tools (`dicomguard_inspect`, `dicomguard_scan`, `dicomguard_deidentify_base64`, `dicomguard_burned_in_risk`, `dicomguard_list_tags`, `dicomguard_dicomweb`, `dicomguard_nifti`, `dicomguard_nrrd`, `dicomguard_mhd`, `dicomguard_bids`, `dicomguard_mgh`, `dicomguard_gifti`, `dicomguard_edf`, `dicomguard_svs`, `dicomguard_dicomdir`, `dicomguard_brainvision`, `dicomguard_wfdb`, `dicomguard_omexml`, `dicomguard_analyze`, `dicomguard_afni`, `dicomguard_interfile`, `dicomguard_parrec`, `dicomguard_mrtrix`) via stdio JSON-RPC 2.0:
 
 ```json
 {

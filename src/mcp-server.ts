@@ -14,6 +14,7 @@ import { deidentifyGifti, scanGifti } from "./gifti.js";
 import { deidentifyInterfile, scanInterfile } from "./interfile.js";
 import { deidentifyMgh, scanMgh } from "./mgh.js";
 import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
+import { deidentifyMrtrix, scanMrtrix } from "./mrtrix.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifyOmeXml, scanOmeXml } from "./omexml.js";
@@ -22,7 +23,7 @@ import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.22.0";
+export const MCP_SERVER_VERSION = "0.23.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -413,6 +414,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_mrtrix",
+    description:
+      "Inspect, scan, or de-identify an MRtrix3 .mif diffusion MRI header + binary voxel file (Base64 or text) preserving dim, vox, layout, transform, dw_scheme, file offset & trailing voxels.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded MRtrix .mif bytes" },
+        text: { type: "string", description: "Optional ASCII MRtrix header text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic UID remapping & date shifts",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying MRtrix .mif header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -561,6 +583,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
             stripComments: args.stripComments === undefined ? true : Boolean(args.stripComments),
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_mrtrix") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanMrtrix(input, profile);
+        } else {
+          const res = deidentifyMrtrix(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
           });
           data = {
             ...res,

@@ -23,6 +23,8 @@ import {
   buildSampleInterfileText,
   buildSampleMetaImageBytes,
   buildSampleMghBytes,
+  buildSampleMrtrixBytes,
+  buildSampleMrtrixText,
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleOmeXmlText,
@@ -45,6 +47,7 @@ import {
   deidentifyInterfile,
   deidentifyMetaImage,
   deidentifyMgh,
+  deidentifyMrtrix,
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
@@ -69,6 +72,7 @@ import {
   inspectInterfile,
   inspectMetaImage,
   inspectMgh,
+  inspectMrtrix,
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
@@ -88,6 +92,8 @@ import {
   isInterfileText,
   isMetaImageBytes,
   isMghBytes,
+  isMrtrixBytes,
+  isMrtrixText,
   isNifti1Bytes,
   isNrrdBytes,
   isOmeXmlText,
@@ -109,6 +115,7 @@ import {
   scanInterfile,
   scanMetaImage,
   scanMgh,
+  scanMrtrix,
   scanNifti1,
   scanNrrd,
   scanOmeXml,
@@ -354,6 +361,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_afni",
       "dicomguard_interfile",
       "dicomguard_parrec",
+      "dicomguard_mrtrix",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -592,7 +600,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.22.0");
+    expect(APP_VERSION).toBe("0.23.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -845,7 +853,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(22);
+    expect(tools).toHaveLength(23);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -856,6 +864,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(tools.some((t) => t.name === "dicomguard_afni")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_interfile")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_parrec")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_mrtrix")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1846,5 +1855,80 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outText = fs.readFileSync(outPar, "utf-8");
     expect(scanParRec(outText).score).toBe(100);
     expect(inspectParRec(outText).maxSlices).toBe(170);
+  });
+
+  it("inspects, scans, and de-identifies MRtrix3 .mif diffusion files preserving file offset & binary voxels (v0.23.0)", () => {
+    const sampleText = buildSampleMrtrixText();
+    const sampleBytes = buildSampleMrtrixBytes();
+    expect(isMrtrixText(sampleText)).toBe(true);
+    expect(isMrtrixBytes(sampleBytes)).toBe(true);
+    expect(isMrtrixBytes(buildSampleAnalyze75Bytes())).toBe(false);
+
+    const hdr = inspectMrtrix(sampleBytes);
+    expect(hdr.format).toBe("mrtrix");
+    expect(hdr.dimensions).toEqual([2, 2, 2, 2]);
+    expect(hdr.voxelSizes).toEqual([2, 2, 2, 4.5]);
+    expect(hdr.dwSchemeRows).toBe(2);
+    expect(hdr.voxelByteLength).toBe(16);
+
+    const initialScan = scanMrtrix(sampleBytes, "retain-dates-shifted");
+    expect(initialScan.findings.length).toBeGreaterThanOrEqual(8);
+    expect(initialScan.score).toBeLessThan(100);
+
+    const cleaned = deidentifyMrtrix(sampleBytes, {
+      profile: "retain-dates-shifted",
+      secret: "mrtrix-test-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.voxelsPreserved).toBe(true);
+    expect(cleaned.geometryPreserved).toBe(true);
+    expect(cleaned.dataOffsetValid).toBe(true);
+    expect(cleaned.remappedUids).toBe(1);
+
+    const cleanHdr = inspectMrtrix(cleaned.outputBytes);
+    expect(cleanHdr.voxelSha256).toBe(hdr.voxelSha256);
+    expect(cleanHdr.dimensions).toEqual([2, 2, 2, 2]);
+    expect(cleanHdr.dwSchemeRows).toBe(2);
+    expect(cleanHdr.keyValues.patientbirthDate ?? cleanHdr.keyValues.patientbirthdate).toBe(
+      "19000101",
+    );
+    expect(cleanHdr.keyValues.studyinstanceuid).toMatch(/^2\.25\.\d+$/);
+
+    // MCP dicomguard_mrtrix check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 123,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_mrtrix",
+        arguments: {
+          base64: bytesToBase64(sampleBytes),
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      voxelsPreserved: boolean;
+      dataOffsetValid: boolean;
+      cleanBase64: string;
+    };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.voxelsPreserved).toBe(true);
+    expect(mcpJson.dataOffsetValid).toBe(true);
+    expect(scanMrtrix(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-mrtrix-");
+    const inMif = path.join(tmpDir, "dwi.mif");
+    const outMif = path.join(tmpDir, "dwi.safe.mif");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "mrtrix", "-o", inMif]);
+    execFileSync(process.execPath, [cliPath, "mrtrix", inMif, "-o", outMif]);
+    const outBytes = new Uint8Array(fs.readFileSync(outMif));
+    expect(scanMrtrix(outBytes).score).toBe(100);
+    expect(inspectMrtrix(outBytes).voxelSha256).toBe(hdr.voxelSha256);
   });
 });
