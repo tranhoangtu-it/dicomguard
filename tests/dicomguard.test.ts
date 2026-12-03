@@ -26,6 +26,8 @@ import {
   buildSampleNifti1Bytes,
   buildSampleNrrdBytes,
   buildSampleOmeXmlText,
+  buildSampleParRecBytes,
+  buildSampleParRecText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbText,
@@ -46,6 +48,7 @@ import {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
+  deidentifyParRec,
   deidentifySvsTiff,
   deidentifyWfdb,
   deriveDicomUid,
@@ -69,6 +72,7 @@ import {
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
+  inspectParRec,
   inspectSvsTiff,
   inspectWfdb,
   isAfniHeadBytes,
@@ -87,6 +91,8 @@ import {
   isNifti1Bytes,
   isNrrdBytes,
   isOmeXmlText,
+  isParRecBytes,
+  isParRecText,
   isSvsTiffBytes,
   isWfdbText,
   parseDicomPart10,
@@ -106,6 +112,7 @@ import {
   scanNifti1,
   scanNrrd,
   scanOmeXml,
+  scanParRec,
   scanSvsTiff,
   scanWfdb,
   sha256HexBytes,
@@ -346,6 +353,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_analyze",
       "dicomguard_afni",
       "dicomguard_interfile",
+      "dicomguard_parrec",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -584,7 +592,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.21.0");
+    expect(APP_VERSION).toBe("0.22.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -837,7 +845,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(22);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -847,6 +855,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(tools.some((t) => t.name === "dicomguard_dicomdir")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_afni")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_interfile")).toBe(true);
+    expect(tools.some((t) => t.name === "dicomguard_parrec")).toBe(true);
 
     const mcpRes = handleMcpRequest({
       jsonrpc: "2.0",
@@ -1764,5 +1773,78 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     const outText = fs.readFileSync(outHdr, "utf-8");
     expect(scanInterfile(outText).score).toBe(100);
     expect(inspectInterfile(outText).matrixSizes).toEqual([256, 256, 109]);
+  });
+
+  it("inspects, scans, and de-identifies Philips MRI PAR/REC headers preserving physics & slice rows (v0.22.0)", () => {
+    const sampleText = buildSampleParRecText();
+    const sampleBytes = buildSampleParRecBytes();
+    expect(isParRecText(sampleText)).toBe(true);
+    expect(isParRecBytes(sampleBytes)).toBe(true);
+    expect(isParRecText(buildSampleInterfileText())).toBe(false);
+
+    const hdr = inspectParRec(sampleText);
+    expect(hdr.format).toBe("parrec");
+    expect(hdr.version).toBe("V4.2");
+    expect(hdr.protocolName).toBe("T1W_3D_TFE_1mm");
+    expect(hdr.maxSlices).toBe(170);
+    expect(hdr.imageRowCount).toBe(2);
+    expect(hdr.commentCount).toBe(1);
+
+    const initialScan = scanParRec(sampleText, "retain-dates-shifted");
+    expect(initialScan.findings.length).toBeGreaterThanOrEqual(8);
+    expect(initialScan.score).toBeLessThan(100);
+
+    const cleaned = deidentifyParRec(sampleText, {
+      profile: "retain-dates-shifted",
+      secret: "parrec-test-key",
+    });
+    expect(cleaned.scoreAfter).toBe(100);
+    expect(cleaned.geometryPreserved).toBe(true);
+    expect(cleaned.clearedComments).toBe(1);
+    expect(cleaned.outputText).not.toContain("Vance^Elena");
+    expect(cleaned.outputText).not.toContain("PAR-MRN-193402");
+    expect(cleaned.outputText).not.toContain("Dr. Marcus Bell");
+    expect(cleaned.outputText).not.toContain("2025.03.14");
+    expect(cleaned.outputText).not.toContain("1934.05.12");
+    expect(cleaned.outputText).toContain("1900.01.01");
+    expect(cleaned.outputText).toContain("T1W_3D_TFE_1mm");
+    expect(cleaned.outputText).toContain("240.00  240.00  170.00");
+    expect(cleaned.outputText).toContain("#  dicomguard patient identity removed : YES");
+
+    const cleanHdr = inspectParRec(cleaned.outputText);
+    expect(cleanHdr.maxSlices).toBe(170);
+    expect(cleanHdr.imageRowCount).toBe(2);
+    expect(cleanHdr.repetitionTimeMs).toBe("8.120");
+
+    // MCP dicomguard_parrec check
+    const mcpRes = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 122,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_parrec",
+        arguments: {
+          text: sampleText,
+          profile: "basic",
+        },
+      },
+    });
+    const mcpJson = JSON.parse(
+      (mcpRes?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as { scoreAfter: number; geometryPreserved: boolean; cleanBase64: string };
+    expect(mcpJson.scoreAfter).toBe(100);
+    expect(mcpJson.geometryPreserved).toBe(true);
+    expect(scanParRec(base64ToBytes(mcpJson.cleanBase64)).score).toBe(100);
+
+    // Compiled CLI E2E check
+    const cliPath = path.resolve("dist/cli.cjs");
+    const tmpDir = makeTempDir("dicomguard-parrec-");
+    const inPar = path.join(tmpDir, "mri.PAR");
+    const outPar = path.join(tmpDir, "mri.safe.PAR");
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "parrec", "-o", inPar]);
+    execFileSync(process.execPath, [cliPath, "parrec", inPar, "-o", outPar]);
+    const outText = fs.readFileSync(outPar, "utf-8");
+    expect(scanParRec(outText).score).toBe(100);
+    expect(inspectParRec(outText).maxSlices).toBe(170);
   });
 });

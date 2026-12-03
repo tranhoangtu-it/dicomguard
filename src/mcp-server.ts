@@ -17,11 +17,12 @@ import { deidentifyMetaImage, scanMetaImage } from "./mhd.js";
 import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifyOmeXml, scanOmeXml } from "./omexml.js";
+import { deidentifyParRec, scanParRec } from "./parrec.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.21.0";
+export const MCP_SERVER_VERSION = "0.22.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -387,6 +388,31 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_parrec",
+    description:
+      "Inspect, scan, or de-identify a Philips MRI PAR/REC (.PAR) research export header (text or Base64) preserving MRI physics, TR, FOV, scan duration & IMAGE INFORMATION slice rows.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Philips .PAR UTF-8 header text content" },
+        base64: { type: "string", description: "Optional Base64-encoded .PAR bytes" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic UID remapping & date shifts",
+        },
+        stripComments: {
+          type: "boolean",
+          description: "Strip non-structural # comment lines (default: true)",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying PAR header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -515,6 +541,26 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
             stripComments: args.stripComments === undefined ? true : Boolean(args.stripComments),
             anonymizeDataFile:
               args.anonymizeDataFile === undefined ? true : Boolean(args.anonymizeDataFile),
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_parrec") {
+        const input =
+          typeof args.text === "string" && args.text.length > 0
+            ? args.text
+            : base64ToBytes(String(args.base64 ?? ""));
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanParRec(input, profile);
+        } else {
+          const res = deidentifyParRec(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+            stripComments: args.stripComments === undefined ? true : Boolean(args.stripComments),
           });
           data = {
             ...res,

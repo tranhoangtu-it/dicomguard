@@ -20,6 +20,8 @@ import {
   buildSampleNrrdBytes,
   buildSampleOmeXmlBytes,
   buildSampleOmeXmlText,
+  buildSampleParRecBytes,
+  buildSampleParRecText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbBytes,
@@ -40,6 +42,7 @@ import {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
+  deidentifyParRec,
   deidentifySvsTiff,
   deidentifyWfdb,
   inspectAfniHead,
@@ -56,6 +59,7 @@ import {
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
+  inspectParRec,
   inspectSvsTiff,
   inspectWfdb,
   isAfniHeadBytes,
@@ -76,6 +80,8 @@ import {
   isNrrdBytes,
   isOmeXmlBytes,
   isOmeXmlText,
+  isParRecBytes,
+  isParRecText,
   isSvsTiffBytes,
   isWfdbBytes,
   isWfdbText,
@@ -96,6 +102,7 @@ import {
   scanNifti1,
   scanNrrd,
   scanOmeXml,
+  scanParRec,
   scanSvsTiff,
   scanWfdb,
   serializeSequenceItems,
@@ -125,6 +132,8 @@ export {
   buildSampleNrrdBytes,
   buildSampleOmeXmlBytes,
   buildSampleOmeXmlText,
+  buildSampleParRecBytes,
+  buildSampleParRecText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbBytes,
@@ -145,6 +154,7 @@ export {
   deidentifyNifti1,
   deidentifyNrrd,
   deidentifyOmeXml,
+  deidentifyParRec,
   deidentifySvsTiff,
   deidentifyWfdb,
   inspectAfniHead,
@@ -161,6 +171,7 @@ export {
   inspectNifti1,
   inspectNrrd,
   inspectOmeXml,
+  inspectParRec,
   inspectSvsTiff,
   inspectWfdb,
   isAfniHeadBytes,
@@ -181,6 +192,8 @@ export {
   isNrrdBytes,
   isOmeXmlBytes,
   isOmeXmlText,
+  isParRecBytes,
+  isParRecText,
   isSvsTiffBytes,
   isWfdbBytes,
   isWfdbText,
@@ -201,6 +214,7 @@ export {
   scanNifti1,
   scanNrrd,
   scanOmeXml,
+  scanParRec,
   scanSvsTiff,
   scanWfdb,
   serializeSequenceItems,
@@ -226,7 +240,8 @@ export interface BrowserDicomPreset {
     | "omexml"
     | "analyze"
     | "afni"
-    | "interfile";
+    | "interfile"
+    | "parrec";
   label: string;
   description: string;
 }
@@ -333,5 +348,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Interfile PET/SPECT (.hdr)",
     description:
       "Synthetic Interfile 3.3 F-18 FDG PET header with patient name/ID/DOB, study UID, data-file path & preserved matrix/scaling physics.",
+  },
+  {
+    id: "parrec",
+    label: "Philips PAR/REC MRI (.PAR)",
+    description:
+      "Synthetic Philips V4.2 MRI .PAR header with patient/exam PHI, TR/FOV/duration physics & IMAGE INFORMATION slice rows.",
   },
 ];
