@@ -41,6 +41,7 @@ import {
   buildSampleStlBytes,
   buildSampleStlText,
   buildSampleSvsBytes,
+  buildSampleTrkBytes,
   buildSampleVtkBytes,
   buildSampleVtkText,
   buildSampleWfdbBytes,
@@ -72,6 +73,7 @@ import {
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
+  deidentifyTrkBytes,
   deidentifyVtk,
   deidentifyWfdb,
   inspectAecg,
@@ -99,6 +101,7 @@ import {
   inspectRda,
   inspectStl,
   inspectSvsTiff,
+  inspectTrkBytes,
   inspectVtk,
   inspectWfdb,
   isAecgBytes,
@@ -139,6 +142,7 @@ import {
   isRdaText,
   isStlBytes,
   isSvsTiffBytes,
+  isTrkBytes,
   isVtkBytes,
   isVtkText,
   isWfdbBytes,
@@ -171,6 +175,7 @@ import {
   scanRda,
   scanStl,
   scanSvsTiff,
+  scanTrkBytes,
   scanVtk,
   scanWfdb,
   serializeSequenceItems,
@@ -387,7 +392,8 @@ export interface BrowserDicomPreset {
     | "vtk"
     | "stl"
     | "ply"
-    | "obj";
+    | "obj"
+    | "trk";
   label: string;
   description: string;
 }
@@ -560,5 +566,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Wavefront OBJ 3D Mesh (.obj)",
     description:
       "Synthetic Wavefront OBJ craniofacial surgical mesh with # clinical PHI comments, object names & workstation mtllib paths preserving vertices & faces.",
+  },
+  {
+    id: "trk",
+    label: "TrackVis DTI Tractography (.trk)",
+    description:
+      "Synthetic 1000-byte TrackVis binary header + float32 diffusion tractography fibers with PatientName/ID/DOB/Age/Physician/Institution/SourceFile.",
   },
 ];

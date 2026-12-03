@@ -31,6 +31,7 @@ import {
   buildSampleRdaBytes,
   buildSampleStlBytes,
   buildSampleSvsBytes,
+  buildSampleTrkBytes,
   buildSampleVtkBytes,
   buildSampleWfdbText,
   deidentifyAecg,
@@ -60,6 +61,7 @@ import {
   deidentifyRda,
   deidentifyStl,
   deidentifySvsTiff,
+  deidentifyTrkBytes,
   deidentifyVtk,
   deidentifyWfdb,
   formatDicomBadgeMarkdown,
@@ -92,6 +94,7 @@ import {
   inspectRda,
   inspectStl,
   inspectSvsTiff,
+  inspectTrkBytes,
   inspectVtk,
   inspectWfdb,
   scanAecg,
@@ -120,6 +123,7 @@ import {
   scanRda,
   scanStl,
   scanSvsTiff,
+  scanTrkBytes,
   scanVtk,
   scanWfdb,
 } from "./index.js";
@@ -167,16 +171,17 @@ Usage:
   dicomguard stl <file.stl>             Audit or de-identify ASCII & Binary STL (.stl) 3D surgical meshes
   dicomguard ply <file.ply>             Audit or de-identify Stanford PLY (.ply) 3D surgical/cranial surface meshes
   dicomguard obj <file.obj>             Audit or de-identify Wavefront OBJ (.obj) 3D surgical/cranial surface meshes
+  dicomguard trk <file.trk>             Audit or de-identify binary TrackVis (.trk) DTI tractography files
   dicomguard svs <file.svs>             Audit or de-identify Aperio SVS / OME-TIFF whole-slide pathology images
   dicomguard dicomdir <DICOMDIR>        Audit or de-identify DICOMDIR Media Storage Directory (0004,1220)
-  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, ISHNE .ecg, VTK .vtk, STL .stl, PLY .ply, OBJ .obj, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
+  dicomguard sample -o <file.dcm>       Generate a synthetic binary DICOM Part 10, DICOMDIR, NIfTI-1, Analyze 7.5, AFNI .HEAD, Interfile, PAR/REC, MRtrix .mif, Varian .fdf, Siemens .rda, Bruker subject, HL7 aECG XML, ISHNE .ecg, VTK .vtk, STL .stl, PLY .ply, OBJ .obj, TRK .trk, NRRD, MetaImage, FreeSurfer MGH, BIDS, BrainVision, WFDB, OME-XML, GIfTI, EDF+, or SVS fixture
   dicomguard tags                       List built-in NEMA PS3.15 Table E.1-1 confidentiality rules
   dicomguard guard <install|status>     Install git pre-commit (.dcm --staged) & .mcp.json configuration
   dicomguard mcp                        Start stdio JSON-RPC 2.0 MCP server
 
 Options:
   --profile <basic|retain-dates-shifted|retain-device>     NEMA profile (default: basic)
-  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|ishne|vtk|stl|ply|obj|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
+  --preset <ct-chest|ultrasound-burned|sr-report|dicomdir|nifti-brain|analyze|afni|interfile|parrec|mrtrix|fdf|rda|bruker|aecg|ishne|vtk|stl|ply|obj|trk|nrrd-slicer|mha-elastix|mgh-freesurfer|bids-sidecar|brainvision|wfdb|omexml|gifti-surface|edf-eeg|svs-pathology> Sample preset for 'sample' command
   --keep-private                                        Retain odd-group private vendor tags
   --secret <key>                                        HMAC secret for deterministic 2.25.* UIDs & shifts
   --vault <vault.json>                                  Reuse existing UidVault for cross-slice consistency
@@ -324,6 +329,7 @@ function parseCliArgs(argv: string[]): ParsedArgs {
     "stl",
     "ply",
     "obj",
+    "trk",
     "svs",
     "dicomdir",
     "sample",
@@ -609,6 +615,17 @@ function main(): void {
       fs.writeFileSync(resolved, bytes);
       console.log(
         `Generated ${bytes.length} bytes Wavefront OBJ 3D surgical mesh sample -> ${resolved}`,
+      );
+      return;
+    }
+    if (rawPreset === "trk") {
+      const bytes = buildSampleTrkBytes();
+      const outFile = outputPath ?? positionals[0] ?? "sample.trk";
+      const resolved = path.resolve(outFile);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, bytes);
+      console.log(
+        `Generated ${bytes.length} bytes TrackVis (.trk) tractography sample -> ${resolved}`,
       );
       return;
     }
@@ -2117,6 +2134,56 @@ function main(): void {
       const hdr = inspectObjBytes(res.outputBytes);
       console.log(
         `dicomguard obj: vertices=${hdr.vertexCount}, faces=${hdr.faceCount}, score=${res.scoreBefore}->${res.scoreAfter}, meshPreserved=${res.meshPreserved} -> ${outPath}`,
+      );
+    }
+    return;
+  }
+
+  if (command === "trk") {
+    const file = positionals[0];
+    if (!file) {
+      console.error(
+        "Usage: dicomguard trk <file.trk> [--scan-only] [-o <file.safe.trk>] [--write] [--profile basic|retain-dates-shifted|retain-device] [--secret <key>] [--json]",
+      );
+      process.exit(1);
+    }
+    const abs = path.resolve(file);
+    const bytes = new Uint8Array(fs.readFileSync(abs));
+
+    if (flags["scan-only"]) {
+      const scanRes = scanTrkBytes(bytes, profile);
+      console.log(JSON.stringify(scanRes, null, 2));
+      if (scanRes.findings.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    const res = deidentifyTrkBytes(bytes, { profile, secret });
+    const ext = path.extname(abs) || ".trk";
+    const stem = abs.slice(0, abs.length - ext.length);
+    const outPath = flags.write
+      ? abs
+      : typeof flags.output === "string"
+        ? path.resolve(flags.output)
+        : `${stem}.safe${ext}`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, res.outputBytes);
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...res,
+            outputBytes: undefined,
+            outputPath: outPath,
+            header: inspectTrkBytes(res.outputBytes),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const hdr = inspectTrkBytes(res.outputBytes);
+      console.log(
+        `dicomguard trk: dim=${hdr.dim.join("x")}, streamlines=${hdr.nCount}, score=${res.scoreBefore}->${res.scoreAfter}, preserved=${res.streamlinesPreserved} -> ${outPath}`,
       );
     }
     return;

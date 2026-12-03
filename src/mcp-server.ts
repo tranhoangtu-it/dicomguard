@@ -28,11 +28,12 @@ import { deidentifyPly, scanPly } from "./ply.js";
 import { deidentifyRda, scanRda } from "./rda.js";
 import { deidentifyStl, scanStl } from "./stl.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
+import { deidentifyTrkBytes, scanTrkBytes } from "./trk.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyVtk, scanVtk } from "./vtk.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.32.0";
+export const MCP_SERVER_VERSION = "0.33.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -633,6 +634,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_trk",
+    description:
+      "Inspect, scan, or de-identify a binary TrackVis (.trk) diffusion MRI tractography file while preserving vox_to_ras geometry and streamline SHA-256.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded binary TrackVis .trk bytes" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic date shifting",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying .trk file",
+        },
+      },
+      required: ["base64"],
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -966,6 +988,22 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanObjBytes(input, profile);
         } else {
           const res = deidentifyObjBytes(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_trk") {
+        const bytes = base64ToBytes(String(args.base64 ?? ""));
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanTrkBytes(bytes, profile);
+        } else {
+          const res = deidentifyTrkBytes(bytes, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });
