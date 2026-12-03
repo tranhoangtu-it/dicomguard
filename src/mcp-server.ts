@@ -26,9 +26,10 @@ import { deidentifyParRec, scanParRec } from "./parrec.js";
 import { deidentifyRda, scanRda } from "./rda.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
+import { deidentifyVtk, scanVtk } from "./vtk.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.28.0";
+export const MCP_SERVER_VERSION = "0.29.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -545,6 +546,27 @@ const MCP_TOOLS = [
       required: ["base64"],
     },
   },
+  {
+    name: "dicomguard_vtk",
+    description:
+      "Inspect, scan, or de-identify a VTK Legacy (.vtk) medical surface or volume mesh, scrubbing line-2 title PHI & metadata comments while preserving POINTS/POLYGONS geometry.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded VTK .vtk bytes" },
+        text: { type: "string", description: "Optional ASCII VTK .vtk text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic date shifting",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying VTK file",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -802,6 +824,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanIshne(bytes, profile);
         } else {
           const res = deidentifyIshne(bytes, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_vtk") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanVtk(input, profile);
+        } else {
+          const res = deidentifyVtk(input, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });

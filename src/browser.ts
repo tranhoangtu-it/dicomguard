@@ -35,6 +35,8 @@ import {
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleVtkBytes,
+  buildSampleVtkText,
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
@@ -61,6 +63,7 @@ import {
   deidentifyParRec,
   deidentifyRda,
   deidentifySvsTiff,
+  deidentifyVtk,
   deidentifyWfdb,
   inspectAecg,
   inspectAfniHead,
@@ -84,6 +87,7 @@ import {
   inspectParRec,
   inspectRda,
   inspectSvsTiff,
+  inspectVtk,
   inspectWfdb,
   isAecgBytes,
   isAecgText,
@@ -117,6 +121,8 @@ import {
   isRdaBytes,
   isRdaText,
   isSvsTiffBytes,
+  isVtkBytes,
+  isVtkText,
   isWfdbBytes,
   isWfdbText,
   parseDicomPart10,
@@ -144,6 +150,7 @@ import {
   scanParRec,
   scanRda,
   scanSvsTiff,
+  scanVtk,
   scanWfdb,
   serializeSequenceItems,
   toDicomWebJson,
@@ -187,6 +194,8 @@ export {
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleVtkBytes,
+  buildSampleVtkText,
   buildSampleWfdbBytes,
   buildSampleWfdbText,
   bytesToBase64,
@@ -213,6 +222,7 @@ export {
   deidentifyParRec,
   deidentifyRda,
   deidentifySvsTiff,
+  deidentifyVtk,
   deidentifyWfdb,
   inspectAecg,
   inspectAfniHead,
@@ -236,6 +246,7 @@ export {
   inspectParRec,
   inspectRda,
   inspectSvsTiff,
+  inspectVtk,
   inspectWfdb,
   isAecgBytes,
   isAecgText,
@@ -269,6 +280,8 @@ export {
   isRdaBytes,
   isRdaText,
   isSvsTiffBytes,
+  isVtkBytes,
+  isVtkText,
   isWfdbBytes,
   isWfdbText,
   parseDicomPart10,
@@ -296,6 +309,7 @@ export {
   scanRda,
   scanSvsTiff,
   scanAecg,
+  scanVtk,
   scanWfdb,
   serializeSequenceItems,
   toDicomWebJson,
@@ -327,7 +341,8 @@ export interface BrowserDicomPreset {
     | "rda"
     | "bruker"
     | "aecg"
-    | "ishne";
+    | "ishne"
+    | "vtk";
   label: string;
   description: string;
 }
@@ -476,5 +491,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "ISHNE 1.0 Holter ECG (.ecg)",
     description:
       "Synthetic ISHNE 1.0 binary Holter ECG with fixed 522-byte header (Subject name/ID/DOB, dates, Recorder, CRC-16) and 3-lead int16 waveforms.",
+  },
+  {
+    id: "vtk",
+    label: "VTK Legacy ASCII Surface (.vtk)",
+    description:
+      "Synthetic VTK Legacy ASCII cardiac CT PolyData mesh with title line & comment PatientName/ID/DOB/StudyDate/Age/Physician/Institution/Station and preserved 3D POINTS/POLYGONS.",
   },
 ];

@@ -41,6 +41,8 @@ import {
   buildSampleRdaText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
+  buildSampleVtkBytes,
+  buildSampleVtkText,
   buildSampleWfdbText,
   bytesToBase64,
   deidentifyAecg,
@@ -67,6 +69,7 @@ import {
   deidentifyParRec,
   deidentifyRda,
   deidentifySvsTiff,
+  deidentifyVtk,
   deidentifyWfdb,
   deriveDicomUid,
   formatDicomBadgeMarkdown,
@@ -97,6 +100,7 @@ import {
   inspectParRec,
   inspectRda,
   inspectSvsTiff,
+  inspectVtk,
   inspectWfdb,
   isAecgBytes,
   isAecgText,
@@ -128,6 +132,8 @@ import {
   isRdaBytes,
   isRdaText,
   isSvsTiffBytes,
+  isVtkBytes,
+  isVtkText,
   isWfdbText,
   parseDicomPart10,
   parseSequenceItems,
@@ -154,6 +160,7 @@ import {
   scanParRec,
   scanRda,
   scanSvsTiff,
+  scanVtk,
   scanWfdb,
   sha256HexBytes,
   toDicomWebJson,
@@ -400,6 +407,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       "dicomguard_bruker",
       "dicomguard_aecg",
       "dicomguard_ishne",
+      "dicomguard_vtk",
     ]);
 
     const b64 = bytesToBase64(buildSampleDicomBytes("ct-chest"));
@@ -638,7 +646,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
       profile: "retain-dates-shifted",
       secret: "dicomweb-test-key",
     });
-    expect(APP_VERSION).toBe("0.28.0");
+    expect(APP_VERSION).toBe("0.29.0");
     expect(res.scoreAfter).toBe(100);
     expect(res.remappedUids).toBeGreaterThanOrEqual(3);
     const safeItem =
@@ -891,7 +899,7 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     // MCP tools list (15 total including dicomguard_dicomdir)
     const listRes = handleMcpRequest({ jsonrpc: "2.0", id: 101, method: "tools/list" });
     const tools = (listRes?.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools).toHaveLength(28);
+    expect(tools).toHaveLength(29);
     expect(tools.some((t) => t.name === "dicomguard_mhd")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_bids")).toBe(true);
     expect(tools.some((t) => t.name === "dicomguard_mgh")).toBe(true);
@@ -2364,5 +2372,115 @@ describe("dicomguard reporters, MCP JSON-RPC 2.0, guard hooks & CLI E2E", () => 
     expect(scanIshne(outBytes).score).toBe(100);
     expect(inspectIshne(outBytes).headerCrcValid).toBe(true);
     expect(inspectIshne(outBytes).waveformSha256).toBe(hdr.waveformSha256);
+  });
+
+  it("v0.29.0 VTK Legacy ASCII medical surface/volume de-identification, MCP tool, and CLI", () => {
+    const sampleText = buildSampleVtkText();
+    const sampleBytes = buildSampleVtkBytes();
+    expect(isVtkText(sampleText)).toBe(true);
+    expect(isVtkBytes(sampleBytes)).toBe(true);
+    expect(isVtkText("not-a-vtk-file\n")).toBe(false);
+
+    const hdr = inspectVtk(sampleBytes);
+    expect(hdr.format).toBe("vtk");
+    expect(hdr.vtkVersion).toBe("4.2");
+    expect(hdr.encoding).toBe("ASCII");
+    expect(hdr.datasetType).toBe("POLYDATA");
+    expect(hdr.pointsCount).toBe(4);
+    expect(hdr.geometrySha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(hdr.metadataKeys.PatientName).toBe("Elena Vance");
+
+    const beforeScan = scanVtk(sampleBytes);
+    expect(beforeScan.compliant).toBe(false);
+    expect(beforeScan.score).toBeLessThan(70);
+    expect(beforeScan.findings.some((f) => f.field === "HeaderTitleLine2")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.field === "PatientName")).toBe(true);
+    expect(beforeScan.findings.some((f) => f.field === "PatientAge")).toBe(true);
+
+    const cleanBasic = deidentifyVtk(sampleBytes, { profile: "basic", secret: "vtk-test" });
+    expect(cleanBasic.scoreAfter).toBe(100);
+    expect(cleanBasic.gradeAfter).toBe("A+");
+    expect(cleanBasic.geometryPreserved).toBe(true);
+    expect(cleanBasic.geometrySha256).toBe(hdr.geometrySha256);
+    expect(cleanBasic.redactedFields).toBeGreaterThanOrEqual(8);
+    expect(cleanBasic.outputText).not.toContain("Elena Vance");
+    expect(cleanBasic.outputText).not.toContain("MRN-193402");
+    expect(cleanBasic.outputText).not.toContain("Dr. Marcus Bell");
+    expect(cleanBasic.outputText).toContain("# PatientAge: 90+");
+    expect(cleanBasic.outputText).toContain("DATASET POLYDATA");
+    expect(cleanBasic.outputText).toContain("POLYGONS 1 5");
+
+    const shifted = deidentifyVtk(sampleBytes, {
+      profile: "retain-dates-shifted",
+      secret: "vtk-shift-key",
+    });
+    expect(shifted.scoreAfter).toBeGreaterThan(beforeScan.score);
+    expect(shifted.geometryPreserved).toBe(true);
+    const shiftedInspect = inspectVtk(shifted.outputBytes);
+    expect(shiftedInspect.metadataKeys.StudyDate).not.toBe("20250314");
+    expect(shiftedInspect.metadataKeys.StudyDate).not.toBe("19000101");
+    expect(shiftedInspect.metadataKeys.StudyDate).toMatch(/^\d{8}$/);
+
+    // MCP dicomguard_vtk tool
+    const mcpResp = handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 290,
+      method: "tools/call",
+      params: {
+        name: "dicomguard_vtk",
+        arguments: {
+          text: sampleText,
+          profile: "basic",
+          secret: "mcp-vtk",
+        },
+      },
+    });
+    const mcpParsed = JSON.parse(
+      (mcpResp?.result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+    ) as {
+      scoreAfter: number;
+      gradeAfter: string;
+      geometryPreserved: boolean;
+      geometrySha256: string;
+      redactedFields: number;
+      outputText: string;
+      cleanBase64: string;
+    };
+    expect(mcpParsed.scoreAfter).toBe(100);
+    expect(mcpParsed.gradeAfter).toBe("A+");
+    expect(mcpParsed.geometryPreserved).toBe(true);
+    expect(mcpParsed.geometrySha256).toBe(hdr.geometrySha256);
+    expect(mcpParsed.redactedFields).toBeGreaterThanOrEqual(8);
+    expect(mcpParsed.outputText).not.toContain("Elena Vance");
+    expect(mcpParsed.cleanBase64.length).toBeGreaterThan(20);
+
+    // Built CLI E2E: sample --preset vtk + vtk --scan-only + vtk -o
+    const tmpDir = makeTempDir("dg-vtk-");
+    const cliPath = path.resolve("dist/cli.cjs");
+    const sampleVtk = path.join(tmpDir, "cardiac.vtk");
+    const outVtk = path.join(tmpDir, "cardiac.safe.vtk");
+
+    execFileSync(process.execPath, [cliPath, "sample", "--preset", "vtk", "-o", sampleVtk], {
+      encoding: "utf8",
+    });
+    expect(fs.existsSync(sampleVtk)).toBe(true);
+
+    let scanExit = 0;
+    try {
+      execFileSync(process.execPath, [cliPath, "vtk", sampleVtk, "--scan-only"], {
+        encoding: "utf8",
+      });
+    } catch (err) {
+      scanExit = (err as { status?: number }).status ?? 0;
+    }
+    expect(scanExit).toBe(1);
+
+    execFileSync(process.execPath, [cliPath, "vtk", sampleVtk, "-o", outVtk, "--json"], {
+      encoding: "utf8",
+    });
+    const outBytes = new Uint8Array(fs.readFileSync(outVtk));
+    expect(scanVtk(outBytes).score).toBe(100);
+    expect(inspectVtk(outBytes).geometrySha256).toBe(hdr.geometrySha256);
+    expect(inspectVtk(outBytes).pointsCount).toBe(4);
   });
 });
