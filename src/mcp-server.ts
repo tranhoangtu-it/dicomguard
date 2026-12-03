@@ -20,11 +20,12 @@ import { deidentifyNifti1, scanNifti1 } from "./nifti.js";
 import { deidentifyNrrd, scanNrrd } from "./nrrd.js";
 import { deidentifyOmeXml, scanOmeXml } from "./omexml.js";
 import { deidentifyParRec, scanParRec } from "./parrec.js";
+import { deidentifyRda, scanRda } from "./rda.js";
 import { deidentifySvsTiff, scanSvsTiff } from "./svs.js";
 import type { DicomProfile } from "./types.js";
 import { deidentifyWfdb, scanWfdb } from "./wfdb.js";
 
-export const MCP_SERVER_VERSION = "0.24.0";
+export const MCP_SERVER_VERSION = "0.25.0";
 
 export interface JsonRpcRequest {
   jsonrpc: string;
@@ -457,6 +458,27 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "dicomguard_rda",
+    description:
+      "Inspect, scan, or de-identify a Siemens MRS spectroscopy .rda ASCII header + binary float64 FID file (Base64 or text) preserving Nucleus, MRFrequency, TR/TE, VectorSize, DwellTime & trailing FID.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64-encoded Siemens .rda bytes" },
+        text: { type: "string", description: "Optional ASCII Siemens .rda header text" },
+        profile: { type: "string", enum: ["basic", "retain-dates-shifted", "retain-device"] },
+        secret: {
+          type: "string",
+          description: "HMAC key for deterministic UID remapping & date shifts",
+        },
+        scanOnly: {
+          type: "boolean",
+          description: "Audit only without modifying Siemens .rda header",
+        },
+      },
+    },
+  },
 ] as const;
 
 export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
@@ -641,6 +663,25 @@ export function handleMcpRequest(req: JsonRpcRequest): JsonRpcResponse | null {
           data = scanFdf(input, profile);
         } else {
           const res = deidentifyFdf(input, {
+            profile,
+            secret: typeof args.secret === "string" ? args.secret : undefined,
+          });
+          data = {
+            ...res,
+            outputBytes: undefined,
+            cleanBase64: bytesToBase64(res.outputBytes),
+          };
+        }
+      } else if (toolName === "dicomguard_rda") {
+        const input =
+          typeof args.base64 === "string" && args.base64.length > 0
+            ? base64ToBytes(args.base64)
+            : String(args.text ?? "");
+        const profile = (args.profile as DicomProfile) ?? "basic";
+        if (args.scanOnly) {
+          data = scanRda(input, profile);
+        } else {
+          const res = deidentifyRda(input, {
             profile,
             secret: typeof args.secret === "string" ? args.secret : undefined,
           });

@@ -26,6 +26,8 @@ import {
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
   buildSampleParRecText,
+  buildSampleRdaBytes,
+  buildSampleRdaText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbBytes,
@@ -49,6 +51,7 @@ import {
   deidentifyNrrd,
   deidentifyOmeXml,
   deidentifyParRec,
+  deidentifyRda,
   deidentifySvsTiff,
   deidentifyWfdb,
   inspectAfniHead,
@@ -68,6 +71,7 @@ import {
   inspectNrrd,
   inspectOmeXml,
   inspectParRec,
+  inspectRda,
   inspectSvsTiff,
   inspectWfdb,
   isAfniHeadBytes,
@@ -94,6 +98,8 @@ import {
   isOmeXmlText,
   isParRecBytes,
   isParRecText,
+  isRdaBytes,
+  isRdaText,
   isSvsTiffBytes,
   isWfdbBytes,
   isWfdbText,
@@ -117,6 +123,7 @@ import {
   scanNrrd,
   scanOmeXml,
   scanParRec,
+  scanRda,
   scanSvsTiff,
   scanWfdb,
   serializeSequenceItems,
@@ -152,6 +159,8 @@ export {
   buildSampleOmeXmlText,
   buildSampleParRecBytes,
   buildSampleParRecText,
+  buildSampleRdaBytes,
+  buildSampleRdaText,
   buildSampleSequenceDicomBytes,
   buildSampleSvsBytes,
   buildSampleWfdbBytes,
@@ -175,6 +184,7 @@ export {
   deidentifyNrrd,
   deidentifyOmeXml,
   deidentifyParRec,
+  deidentifyRda,
   deidentifySvsTiff,
   deidentifyWfdb,
   inspectAfniHead,
@@ -194,6 +204,7 @@ export {
   inspectNrrd,
   inspectOmeXml,
   inspectParRec,
+  inspectRda,
   inspectSvsTiff,
   inspectWfdb,
   isAfniHeadBytes,
@@ -220,6 +231,8 @@ export {
   isOmeXmlText,
   isParRecBytes,
   isParRecText,
+  isRdaBytes,
+  isRdaText,
   isSvsTiffBytes,
   isWfdbBytes,
   isWfdbText,
@@ -243,6 +256,7 @@ export {
   scanNrrd,
   scanOmeXml,
   scanParRec,
+  scanRda,
   scanSvsTiff,
   scanWfdb,
   serializeSequenceItems,
@@ -271,7 +285,8 @@ export interface BrowserDicomPreset {
     | "interfile"
     | "parrec"
     | "mrtrix"
-    | "fdf";
+    | "fdf"
+    | "rda";
   label: string;
   description: string;
 }
@@ -396,5 +411,11 @@ export const BROWSER_PRESETS: readonly BrowserDicomPreset[] = [
     label: "Varian/Agilent MRI (.fdf)",
     description:
       "Synthetic Varian/Agilent .fdf C-style MRI header + binary pixels with studyid, patient_name/ID, DOB, operator, TE/TR & matrix physics.",
+  },
+  {
+    id: "rda",
+    label: "Siemens MRS Spectroscopy (.rda)",
+    description:
+      "Synthetic Siemens .rda MRS spectroscopy header + float64 FID with PatientName/ID/DOB, StudyInstanceUID, Nucleus, MRFrequency, TR/TE & VectorSize.",
   },
 ];
